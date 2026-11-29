@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable, Collection, Hashable, Mapping
@@ -83,6 +84,12 @@ _LOGGER = logging.getLogger(__name__)
 _LOGGER.addFilter(SECRET_SCRUB_FILTER)
 
 _CORE_GET_JOBS = "core.get_jobs"
+
+# Home Assistant 2026.11+ accepts config_entry_id on async_create_issue and removes
+# the issue together with the entry; older releases raise TypeError on that keyword.
+_ISSUE_SUPPORTS_CONFIG_ENTRY_ID = (
+    "config_entry_id" in inspect.signature(ir.async_create_issue).parameters
+)
 
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
@@ -1409,6 +1416,11 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Create or clear the Repairs issue based on the current orphan state."""
         ignored = self.config_entry.options.get(CONF_STATISTICS_CLEANUP_IGNORED, False)
         if self.orphaned_statistics and not ignored:
+            extra: dict[str, Any] = (
+                {"config_entry_id": self.config_entry.entry_id}
+                if _ISSUE_SUPPORTS_CONFIG_ENTRY_ID
+                else {}
+            )
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -1417,6 +1429,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_STATISTICS_ORPHANED,
                 translation_placeholders={"count": str(len(self.orphaned_statistics))},
+                **extra,
             )
         else:
             ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())

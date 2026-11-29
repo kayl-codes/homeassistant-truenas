@@ -3212,6 +3212,61 @@ def test_update_statistics_issue_skips_creation_when_ignored() -> None:
     delete_mock.assert_called_once()
 
 
+def _orphan_statistics_coordinator() -> TrueNASCoordinator:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.options = {}
+    coord.orphaned_statistics = ["sensor.truenas_x"]
+    return coord
+
+
+def test_statistics_issue_ties_config_entry_id_on_supported_ha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", True)
+    coord = _orphan_statistics_coordinator()
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert create_mock.call_args.kwargs["config_entry_id"] == "entry1"
+
+
+def test_statistics_issue_omits_config_entry_id_on_older_ha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", False)
+    coord = _orphan_statistics_coordinator()
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert "config_entry_id" not in create_mock.call_args.kwargs
+
+
+async def test_legacy_entry_issue_never_tied_to_config_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", True)
+    coord = _legacy_issue_coordinator(_OLD_NAS)
+    with (
+        patch.object(
+            coordinator_module,
+            "async_legacy_code_installed",
+            AsyncMock(return_value=False),
+        ),
+        patch.object(
+            coordinator_module,
+            "async_legacy_integration_resolvable",
+            AsyncMock(return_value=False),
+        ),
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
+        await coord._async_update_legacy_entry_issue()
+    create_mock.assert_called_once()
+    assert "config_entry_id" not in create_mock.call_args.kwargs
+
+
 def test_raise_migration_rollback_issue_noop_when_not_possible() -> None:
     coord = _bare_coordinator()
     coord.config_entry = MagicMock()
