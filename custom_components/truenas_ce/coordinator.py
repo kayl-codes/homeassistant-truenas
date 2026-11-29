@@ -85,11 +85,15 @@ _LOGGER.addFilter(SECRET_SCRUB_FILTER)
 
 _CORE_GET_JOBS = "core.get_jobs"
 
+
+def _supports_config_entry_id(func: Callable[..., Any]) -> bool:
+    """Return True when ``func`` accepts a ``config_entry_id`` keyword."""
+    return "config_entry_id" in inspect.signature(func).parameters
+
+
 # Home Assistant 2026.11+ accepts config_entry_id on async_create_issue and removes
 # the issue together with the entry; older releases raise TypeError on that keyword.
-_ISSUE_SUPPORTS_CONFIG_ENTRY_ID = (
-    "config_entry_id" in inspect.signature(ir.async_create_issue).parameters
-)
+_ISSUE_SUPPORTS_CONFIG_ENTRY_ID = _supports_config_entry_id(ir.async_create_issue)
 
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
