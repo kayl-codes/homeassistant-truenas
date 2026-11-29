@@ -14,6 +14,9 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Changed
+- The install and removal instructions in the README now cover the Home Assistant Marketplace (HACS is built into Home Assistant since 2026.11), and the HACS-only install steps are wrapped in the `ha-marketplace:exclude` markers that Home Assistant 2026.12 honours. Not yet verified against the 2026.12 Marketplace page.
+
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 
 ### Changed

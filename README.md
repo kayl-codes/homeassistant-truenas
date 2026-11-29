@@ -389,16 +389,26 @@ target:
 > **Refresh data button:** the TrueNAS device also has a diagnostic **Refresh data** button
 > that triggers `system_refresh` (an immediate re-poll) with one tap, no action call needed.
 
-# Install using HACS (recommended)
+# Install using HACS or the Home Assistant Marketplace (recommended)
+
+<!-- ha-marketplace:exclude-start -->
 
 [![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kayl-codes&repository=homeassistant-truenas&category=integration)
+
+**Home Assistant 2026.10 and older (HACS):**
 
 1. Click the **My Home Assistant** button above — it opens HACS on your own instance directly on this
    repository. (TrueNAS CE is part of the official HACS default store, so you can also just open
    **HACS → search for "TrueNAS CE"** instead.)
 2. Click **Download** to install the integration.
-3. Restart Home Assistant (full restart, not quick reload).
-4. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
+
+**Home Assistant 2026.11 and newer:** HACS is built into Home Assistant as the **Marketplace**, and the separate HACS installer is no longer available. Open the Marketplace, search for **TrueNAS CE** and install it from there.
+<!-- ha-marketplace:exclude-end -->
+
+Then, on every Home Assistant version:
+
+1. Restart Home Assistant (full restart, not quick reload).
+2. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
 
 
 Minimum requirements:
@@ -538,7 +548,7 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
 To completely remove the integration from Home Assistant:
 
 1. Go to **Settings → Devices & Services → TrueNAS**, open the entry menu (⋮) and select **Delete**. This removes the config entry together with all its devices and entities (including any stored dataset passphrases).
-2. To also remove the code, open **HACS**, search for **TrueNAS Community Edition**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
+2. To also remove the code, open the **Marketplace** (**HACS** on Home Assistant 2026.10 and older), search for **TrueNAS Community Edition**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
 3. Optionally revoke the API key that was created for the integration in the TrueNAS UI (**Credentials → Users → API Keys**), since it is no longer needed.
 
 Long-term statistics recorded for the sensors are kept by Home Assistant's recorder and expire with your regular recorder purge settings; no manual cleanup is required.
