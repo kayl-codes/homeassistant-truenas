@@ -16,6 +16,9 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ### Changed
 - The install and removal instructions in the README now cover the Home Assistant Marketplace (HACS is built into Home Assistant since 2026.11), and the HACS-only install steps are wrapped in the `ha-marketplace:exclude` markers that Home Assistant 2026.12 honours. Not yet verified against the 2026.12 Marketplace page.
+- On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
+  TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
+  Assistant versions keep the previous behaviour. (#244)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 
