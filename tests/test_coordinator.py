@@ -3195,9 +3195,15 @@ def test_update_statistics_issue_deletes_when_no_orphans() -> None:
     coord.config_entry.entry_id = "entry1"
     coord.config_entry.options = {}
     coord.orphaned_statistics = []
-    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
         coord._update_statistics_issue()
-    delete_mock.assert_called_once()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+    create_mock.assert_not_called()
 
 
 def test_update_statistics_issue_skips_creation_when_ignored() -> None:
@@ -3207,9 +3213,93 @@ def test_update_statistics_issue_skips_creation_when_ignored() -> None:
     coord.config_entry.entry_id = "entry1"
     coord.config_entry.options = {CONF_STATISTICS_CLEANUP_IGNORED: True}
     coord.orphaned_statistics = ["sensor.truenas_x"]
-    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
         coord._update_statistics_issue()
-    delete_mock.assert_called_once()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+    create_mock.assert_not_called()
+
+
+def _orphan_statistics_coordinator() -> TrueNASCoordinator:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.options = {}
+    coord.orphaned_statistics = ["sensor.truenas_x"]
+    return coord
+
+
+def _stub_with_config_entry_id(
+    hass: object, domain: str, issue_id: str, *, config_entry_id: str | None = None
+) -> None:
+    """Stand-in for an HA release that accepts config_entry_id."""
+
+
+def _stub_without_config_entry_id(
+    hass: object, domain: str, issue_id: str, *, is_fixable: bool
+) -> None:
+    """Stand-in for an HA release that does not accept config_entry_id."""
+
+
+def test_supports_config_entry_id_detects_keyword() -> None:
+    assert coordinator_module._supports_config_entry_id(_stub_with_config_entry_id)
+    assert not coordinator_module._supports_config_entry_id(
+        _stub_without_config_entry_id
+    )
+
+
+def test_statistics_issue_ties_config_entry_id_on_supported_ha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", True)
+    coord = _orphan_statistics_coordinator()
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert create_mock.call_args.kwargs["config_entry_id"] == "entry1"
+    assert create_mock.call_args.args[2] == coord._statistics_issue_id()
+
+
+def test_statistics_issue_omits_config_entry_id_on_older_ha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", False)
+    coord = _orphan_statistics_coordinator()
+    # autospec: a leaked config_entry_id would raise TypeError on HA 2026.10.4.
+    with patch.object(
+        coordinator_module.ir, "async_create_issue", autospec=True
+    ) as create_mock:
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert "config_entry_id" not in create_mock.call_args.kwargs
+
+
+async def test_legacy_entry_issue_never_tied_to_config_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", True)
+    coord = _legacy_issue_coordinator(_OLD_NAS)
+    with (
+        patch.object(
+            coordinator_module,
+            "async_legacy_code_installed",
+            AsyncMock(return_value=False),
+        ),
+        patch.object(
+            coordinator_module,
+            "async_legacy_integration_resolvable",
+            AsyncMock(return_value=False),
+        ),
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
+        await coord._async_update_legacy_entry_issue()
+    create_mock.assert_called_once()
+    assert "config_entry_id" not in create_mock.call_args.kwargs
 
 
 def test_raise_migration_rollback_issue_noop_when_not_possible() -> None:
@@ -3235,6 +3325,25 @@ def test_raise_migration_rollback_issue_creates_when_possible() -> None:
     with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
         coord.raise_migration_rollback_issue()
     create_mock.assert_called_once()
+
+
+def test_raise_migration_rollback_issue_never_tied_to_config_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", True)
+    coord = _bare_coordinator()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.data = {
+        MIGRATION_LEGACY_ENTRY_ID: "legacy-1",
+        MIGRATION_RECORDS: [1, 2],
+    }
+    coord.hass = MagicMock()
+    coord.hass.config_entries.async_get_entry.return_value = MagicMock()
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord.raise_migration_rollback_issue()
+    create_mock.assert_called_once()
+    assert "config_entry_id" not in create_mock.call_args.kwargs
 
 
 def test_clear_stale_migration_rollback_issue_inert_for_legacy_domain(
