@@ -3195,11 +3195,15 @@ def test_update_statistics_issue_deletes_when_no_orphans() -> None:
     coord.config_entry.entry_id = "entry1"
     coord.config_entry.options = {}
     coord.orphaned_statistics = []
-    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
         coord._update_statistics_issue()
     delete_mock.assert_called_once_with(
         coord.hass, DOMAIN, coord._statistics_issue_id()
     )
+    create_mock.assert_not_called()
 
 
 def test_update_statistics_issue_skips_creation_when_ignored() -> None:
@@ -3209,11 +3213,15 @@ def test_update_statistics_issue_skips_creation_when_ignored() -> None:
     coord.config_entry.entry_id = "entry1"
     coord.config_entry.options = {CONF_STATISTICS_CLEANUP_IGNORED: True}
     coord.orphaned_statistics = ["sensor.truenas_x"]
-    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+    ):
         coord._update_statistics_issue()
     delete_mock.assert_called_once_with(
         coord.hass, DOMAIN, coord._statistics_issue_id()
     )
+    create_mock.assert_not_called()
 
 
 def _orphan_statistics_coordinator() -> TrueNASCoordinator:
