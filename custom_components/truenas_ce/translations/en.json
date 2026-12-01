@@ -357,13 +357,13 @@
                 "name": "Scrub progress"
             },
             "pool_scrub_eta": {
-                "name": "Scrub ETA"
+                "name": "Scrub estimated time remaining"
             },
             "pool_resilver_progress": {
                 "name": "Resilvering progress"
             },
             "pool_resilver_eta": {
-                "name": "Resilvering ETA"
+                "name": "Resilvering estimated time remaining"
             },
             "traffic_rx": {
                 "name": "RX"

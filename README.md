@@ -78,17 +78,17 @@ that check and the action cannot be caught: if the scrub was stopped there in th
 starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
 `SCANNING`), and **Scrub progress** shows the percentage, 100 % once finished and the last value
-for a canceled scrub. The read-only **Scrub ETA** sensor shows TrueNAS's estimated remaining
-duration, or `unknown` when the scrub is paused, not running, or has no positive estimate.
+for a canceled scrub. The read-only **Scrub estimated time remaining** sensor shows TrueNAS's
+estimate, or `unknown` when the scrub is paused, not running, or has no positive estimate.
 
 Each pool has a read-only **Resilvering progress** sensor. It shows the percentage to one
 decimal place, 100 % on completion, and the last reported percentage if canceled. It shows
 `unknown` when TrueNAS reports no resilver scan, including when a scrub replaces it in the pool's
 scan data.
 
-The read-only **Resilvering ETA** sensor shows TrueNAS's estimated remaining time as a duration,
-not a completion timestamp. It shows `unknown` when no resilver is running or TrueNAS has not
-reported a positive estimate.
+The read-only **Resilvering estimated time remaining** sensor shows `unknown` when no resilver is
+running or TrueNAS has not reported a positive estimate. Both remaining-time sensors report text:
+hours and minutes (such as `1 h 20 min`), minutes below an hour, or seconds below a minute.
 
 ![Pool Controls](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_controls.png)
 ![Pool Diagnostics](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_diag.png)

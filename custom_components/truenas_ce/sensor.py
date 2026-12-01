@@ -47,7 +47,7 @@ from .helper import (
     GB_SCALED_UNITS,
     alert_action,
     pool_resilver_progress,
-    pool_scan_eta,
+    pool_scan_remaining_time,
     pool_scrub_progress,
     pool_scrub_state,
     scaled_data_unit,
@@ -568,8 +568,8 @@ class TrueNASPoolResilverETASensor(TrueNASSensor):
 
     @property
     def native_value(self) -> StateType:
-        """Return the estimated resilver time remaining in seconds."""
-        return pool_scan_eta(self._data, SCAN_FUNCTION_RESILVER)
+        """Return the formatted estimate of the remaining resilver time."""
+        return pool_scan_remaining_time(self._data, SCAN_FUNCTION_RESILVER)
 
 
 class TrueNASPoolScrubETASensor(TrueNASSensor):
@@ -577,8 +577,8 @@ class TrueNASPoolScrubETASensor(TrueNASSensor):
 
     @property
     def native_value(self) -> StateType:
-        """Return the estimated scrub time remaining in seconds."""
-        return pool_scan_eta(self._data, SCAN_FUNCTION_SCRUB)
+        """Return the formatted estimate of the remaining scrub time."""
+        return pool_scan_remaining_time(self._data, SCAN_FUNCTION_SCRUB)
 
 
 # ---------------------------

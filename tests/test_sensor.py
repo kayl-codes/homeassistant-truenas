@@ -15,7 +15,6 @@ from homeassistant.const import (
     PERCENTAGE,
     UnitOfDataRate,
     UnitOfInformation,
-    UnitOfTime,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -505,14 +504,17 @@ async def test_pool_resilver_progress_sensor(
 @pytest.mark.parametrize(
     ("function", "state", "fields", "scrub_eta", "resilver_eta"),
     [
-        ("RESILVER", "SCANNING", {"total_secs_left": 4800}, None, 4800),
+        ("RESILVER", "SCANNING", {"total_secs_left": 4859}, None, "1 h 20 min"),
         ("RESILVER", "SCANNING", {}, None, None),
         ("RESILVER", "SCANNING", {"total_secs_left": None}, None, None),
         ("RESILVER", "SCANNING", {"total_secs_left": -1}, None, None),
         ("RESILVER", "SCANNING", {"total_secs_left": True}, None, None),
         ("RESILVER", "FINISHED", {"total_secs_left": 100}, None, None),
         ("RESILVER", "CANCELED", {"total_secs_left": 100}, None, None),
-        ("SCRUB", "SCANNING", {"total_secs_left": 100}, 100, None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 3600}, "1 h 0 min", None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 3599}, "59 min", None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 60}, "1 min", None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 59}, "59 s", None),
         ("SCRUB", "SCANNING", {}, None, None),
         ("SCRUB", "FINISHED", {"total_secs_left": 100}, None, None),
         ("SCRUB", "CANCELED", {"total_secs_left": 100}, None, None),
@@ -529,8 +531,8 @@ async def test_pool_scan_eta_sensors(
     function: str,
     state: str,
     fields: dict,
-    scrub_eta: int | None,
-    resilver_eta: int | None,
+    scrub_eta: str | None,
+    resilver_eta: str | None,
 ) -> None:
     """Only the matching active scan reports an estimated duration."""
     from aiotruenas import TrueNASState
@@ -557,7 +559,8 @@ async def test_pool_scan_eta_sensors(
             sensor_class, normalized_pool, path="pool", desc=descriptions[key]
         )
         assert sensor.native_value == expected
-        assert sensor.native_unit_of_measurement == UnitOfTime.SECONDS
+        assert sensor.native_unit_of_measurement is None
+        assert sensor.device_class is None
 
 
 # ---------------------------
