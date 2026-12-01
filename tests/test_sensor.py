@@ -33,10 +33,11 @@ from custom_components.truenas_ce.sensor import (
     TrueNASCloudsyncSensor,
     TrueNASDatasetSensor,
     TrueNASDiskSensor,
-    TrueNASPoolResilverETASensor,
+    TrueNASPoolResilverDetailsSensor,
     TrueNASPoolResilverProgressSensor,
-    TrueNASPoolScrubETASensor,
+    TrueNASPoolResilverRemainingTimeSensor,
     TrueNASPoolScrubProgressSensor,
+    TrueNASPoolScrubRemainingTimeSensor,
     TrueNASPoolScrubStateSensor,
     TrueNASReplicationSensor,
     TrueNASRsyncSensor,
@@ -507,6 +508,65 @@ async def test_pool_resilver_progress_sensor(
 
 
 @pytest.mark.parametrize(
+    ("function", "state", "end_time", "expected"),
+    [
+        ("RESILVER", "SCANNING", None, ("SCANNING", 1700000000, None)),
+        (
+            "RESILVER",
+            "FINISHED",
+            {"$date": 1700003600000},
+            ("FINISHED", 1700000000, 1700003600),
+        ),
+        ("SCRUB", "FINISHED", {"$date": 1700003600000}, (None, None, None)),
+        (None, None, None, (None, None, None)),
+    ],
+)
+async def test_pool_resilver_details_sensors(
+    function: str | None,
+    state: str | None,
+    end_time: dict | None,
+    expected: tuple[str | None, int | None, int | None],
+) -> None:
+    """The details follow the current resilver record, including absent end time."""
+    from aiotruenas import TrueNASState
+
+    scan = {
+        "function": function,
+        "state": state,
+        "start_time": {"$date": 1700000000000},
+        "end_time": end_time,
+    }
+    pool = {
+        "id": 1,
+        "name": "tank",
+        "guid": "guid1",
+        "scan": scan if function else None,
+    }
+    client = MagicMock()
+    client.call = AsyncMock(
+        side_effect=lambda method, *args, **kwargs: (
+            [pool] if method == "pool.query" else []
+        )
+    )
+    normalized_pool = (await TrueNASState(client).get_pool())["guid1"]
+    descriptions = {d.key: d for d in SENSOR_TYPES}
+    for key, value in zip(
+        ("pool_resilver_state", "pool_resilver_start", "pool_resilver_end"),
+        expected,
+        strict=True,
+    ):
+        sensor = _make_sensor(
+            TrueNASPoolResilverDetailsSensor,
+            normalized_pool,
+            path="pool",
+            desc=descriptions[key],
+        )
+        assert sensor.native_value == (
+            datetime.fromtimestamp(value, tz=UTC) if isinstance(value, int) else value
+        )
+
+
+@pytest.mark.parametrize(
     ("function", "state", "fields", "scrub_eta", "resilver_eta"),
     [
         ("RESILVER", "SCANNING", {"total_secs_left": 4859}, None, 4859),
@@ -554,8 +614,8 @@ async def test_pool_scan_eta_sensors(
     normalized_pool = (await TrueNASState(client).get_pool())["guid1"]
     descriptions = {d.key: d for d in SENSOR_TYPES}
     for key, sensor_class, expected in (
-        ("pool_scrub_eta", TrueNASPoolScrubETASensor, scrub_eta),
-        ("pool_resilver_eta", TrueNASPoolResilverETASensor, resilver_eta),
+        ("pool_scrub_eta", TrueNASPoolScrubRemainingTimeSensor, scrub_eta),
+        ("pool_resilver_eta", TrueNASPoolResilverRemainingTimeSensor, resilver_eta),
     ):
         sensor = _make_sensor(
             sensor_class, normalized_pool, path="pool", desc=descriptions[key]

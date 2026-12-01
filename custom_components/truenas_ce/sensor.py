@@ -166,9 +166,12 @@ async def async_setup_entry(
         "TrueNASDiskSensor": TrueNASDiskSensor,
         "TrueNASPoolScrubStateSensor": TrueNASPoolScrubStateSensor,
         "TrueNASPoolScrubProgressSensor": TrueNASPoolScrubProgressSensor,
-        "TrueNASPoolScrubETASensor": TrueNASPoolScrubETASensor,
+        "TrueNASPoolScrubRemainingTimeSensor": TrueNASPoolScrubRemainingTimeSensor,
         "TrueNASPoolResilverProgressSensor": TrueNASPoolResilverProgressSensor,
-        "TrueNASPoolResilverETASensor": TrueNASPoolResilverETASensor,
+        TrueNASPoolResilverRemainingTimeSensor.__name__: (
+            TrueNASPoolResilverRemainingTimeSensor
+        ),
+        "TrueNASPoolResilverDetailsSensor": TrueNASPoolResilverDetailsSensor,
         "TrueNASRsyncSensor": TrueNASRsyncSensor,
         "TrueNASReplicationSensor": TrueNASReplicationSensor,
         "TrueNASSnapshotTaskSensor": TrueNASSnapshotTaskSensor,
@@ -563,7 +566,18 @@ class TrueNASPoolResilverProgressSensor(TrueNASSensor):
         return pool_resilver_progress(self._data)
 
 
-class TrueNASPoolResilverETASensor(TrueNASSensor):
+class TrueNASPoolResilverDetailsSensor(TrueNASSensor):
+    """Report state and timestamps only for a resilver scan."""
+
+    @property
+    def native_value(self) -> StateType | date | datetime | Decimal:
+        """Do not report scrub data as resilver details."""
+        if self._data.get("scan_function") != SCAN_FUNCTION_RESILVER:
+            return None
+        return super().native_value
+
+
+class TrueNASPoolResilverRemainingTimeSensor(TrueNASSensor):
     """Read-only estimated pool resilver time remaining."""
 
     @property
@@ -572,7 +586,7 @@ class TrueNASPoolResilverETASensor(TrueNASSensor):
         return pool_scan_remaining_time(self._data, SCAN_FUNCTION_RESILVER)
 
 
-class TrueNASPoolScrubETASensor(TrueNASSensor):
+class TrueNASPoolScrubRemainingTimeSensor(TrueNASSensor):
     """Read-only estimated pool scrub time remaining."""
 
     @property

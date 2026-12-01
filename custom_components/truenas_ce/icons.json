@@ -108,13 +108,22 @@
       "pool_scrub_progress": {
         "default": "mdi:progress-clock"
       },
-      "pool_scrub_eta": {
+      "pool_scrub_remaining_time": {
         "default": "mdi:timer-outline"
+      },
+      "pool_resilver_start": {
+        "default": "mdi:clock-start"
+      },
+      "pool_resilver_end": {
+        "default": "mdi:clock-end"
+      },
+      "pool_resilver_state": {
+        "default": "mdi:harddisk"
       },
       "pool_resilver_progress": {
         "default": "mdi:progress-clock"
       },
-      "pool_resilver_eta": {
+      "pool_resilver_remaining_time": {
         "default": "mdi:timer-outline"
       },
       "cloudsync": {
