@@ -356,6 +356,24 @@
             "pool_scrub_progress": {
                 "name": "Progresso do scrub"
             },
+            "pool_scrub_remaining_time": {
+                "name": "Tempo restante do scrub"
+            },
+            "pool_resilver_start": {
+                "name": "Resilver iniciado"
+            },
+            "pool_resilver_end": {
+                "name": "Resilver concluído"
+            },
+            "pool_resilver_state": {
+                "name": "Status do resilver"
+            },
+            "pool_resilver_progress": {
+                "name": "Progresso do resilver"
+            },
+            "pool_resilver_remaining_time": {
+                "name": "Tempo restante do resilver"
+            },
             "traffic_rx": {
                 "name": "RX"
             },
