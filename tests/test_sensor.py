@@ -567,7 +567,7 @@ async def test_pool_resilver_details_sensors(
 
 
 @pytest.mark.parametrize(
-    ("function", "state", "fields", "scrub_eta", "resilver_eta"),
+    ("function", "state", "fields", "scrub_remaining", "resilver_remaining"),
     [
         ("RESILVER", "SCANNING", {"total_secs_left": 4859}, None, 4859),
         ("RESILVER", "SCANNING", {}, None, None),
@@ -589,12 +589,12 @@ async def test_pool_resilver_details_sensors(
         ),
     ],
 )
-async def test_pool_scan_eta_sensors(
+async def test_pool_scan_remaining_time_sensors(
     function: str,
     state: str,
     fields: dict,
-    scrub_eta: int | None,
-    resilver_eta: int | None,
+    scrub_remaining: int | None,
+    resilver_remaining: int | None,
 ) -> None:
     """Only the matching active scan reports an estimated duration."""
     from aiotruenas import TrueNASState
@@ -614,8 +614,16 @@ async def test_pool_scan_eta_sensors(
     normalized_pool = (await TrueNASState(client).get_pool())["guid1"]
     descriptions = {d.key: d for d in SENSOR_TYPES}
     for key, sensor_class, expected in (
-        ("pool_scrub_eta", TrueNASPoolScrubRemainingTimeSensor, scrub_eta),
-        ("pool_resilver_eta", TrueNASPoolResilverRemainingTimeSensor, resilver_eta),
+        (
+            "pool_scrub_remaining_time",
+            TrueNASPoolScrubRemainingTimeSensor,
+            scrub_remaining,
+        ),
+        (
+            "pool_resilver_remaining_time",
+            TrueNASPoolResilverRemainingTimeSensor,
+            resilver_remaining,
+        ),
     ):
         sensor = _make_sensor(
             sensor_class, normalized_pool, path="pool", desc=descriptions[key]

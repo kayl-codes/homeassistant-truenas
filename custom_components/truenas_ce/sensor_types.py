@@ -667,7 +667,7 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
         func="TrueNASPoolScrubProgressSensor",
     ),
     TrueNASSensorEntityDescription(
-        key="pool_scrub_eta",
+        key="pool_scrub_remaining_time",
         translation_key="pool_scrub_remaining_time",
         native_unit_of_measurement=UnitOfTime.SECONDS,
         device_class=SensorDeviceClass.DURATION,
@@ -733,7 +733,7 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
         func="TrueNASPoolResilverProgressSensor",
     ),
     TrueNASSensorEntityDescription(
-        key="pool_resilver_eta",
+        key="pool_resilver_remaining_time",
         translation_key="pool_resilver_remaining_time",
         native_unit_of_measurement=UnitOfTime.SECONDS,
         device_class=SensorDeviceClass.DURATION,
