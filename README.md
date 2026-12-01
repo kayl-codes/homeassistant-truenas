@@ -85,6 +85,10 @@ decimal place, 100 % on completion, and the last reported percentage if canceled
 `unknown` when TrueNAS reports no resilver scan, including when a scrub replaces it in the pool's
 scan data.
 
+The read-only **Resilvering ETA** sensor shows TrueNAS's estimated remaining time as a duration,
+not a completion timestamp. It shows `unknown` when no resilver is running or TrueNAS has not
+reported a positive estimate.
+
 ![Pool Controls](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_controls.png)
 ![Pool Diagnostics](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_diag.png)
 

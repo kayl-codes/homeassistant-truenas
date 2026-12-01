@@ -111,6 +111,9 @@
       "pool_resilver_progress": {
         "default": "mdi:progress-clock"
       },
+      "pool_resilver_eta": {
+        "default": "mdi:timer-outline"
+      },
       "cloudsync": {
         "default": "mdi:cloud-upload"
       },

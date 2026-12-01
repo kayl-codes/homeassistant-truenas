@@ -11,7 +11,12 @@ import pytest
 from _fakes import make_config_entry, make_coordinator
 from aiotruenas import InterfaceTraffic, SystemInfo, SystemStats
 from homeassistant.components.sensor import SensorExtraStoredData, SensorStateClass
-from homeassistant.const import PERCENTAGE, UnitOfDataRate, UnitOfInformation
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfDataRate,
+    UnitOfInformation,
+    UnitOfTime,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.truenas_ce import sensor as sensor_mod
@@ -24,6 +29,7 @@ from custom_components.truenas_ce.sensor import (
     TrueNASCloudsyncSensor,
     TrueNASDatasetSensor,
     TrueNASDiskSensor,
+    TrueNASPoolResilverETASensor,
     TrueNASPoolResilverProgressSensor,
     TrueNASPoolScrubProgressSensor,
     TrueNASPoolScrubStateSensor,
@@ -493,6 +499,47 @@ async def test_pool_resilver_progress_sensor(
 
     assert sensor.native_value == expected
     assert sensor.native_unit_of_measurement == PERCENTAGE
+
+
+@pytest.mark.parametrize(
+    ("function", "state", "fields", "expected"),
+    [
+        ("RESILVER", "SCANNING", {"total_secs_left": 4800}, 4800),
+        ("RESILVER", "SCANNING", {}, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": None}, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": -1}, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": True}, None),
+        ("RESILVER", "FINISHED", {"total_secs_left": 100}, None),
+        ("RESILVER", "CANCELED", {"total_secs_left": 100}, None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 100}, None),
+    ],
+)
+async def test_pool_resilver_eta_sensor(
+    function: str, state: str, fields: dict, expected: int | None
+) -> None:
+    """Only an active resilver with an estimate reports a duration."""
+    from aiotruenas import TrueNASState
+
+    pool = {
+        "id": 1,
+        "name": "tank",
+        "guid": "guid1",
+        "scan": {"function": function, "state": state, **fields},
+    }
+    client = MagicMock()
+    client.call = AsyncMock(
+        side_effect=lambda method, *args, **kwargs: (
+            [pool] if method == "pool.query" else []
+        )
+    )
+    normalized_pool = (await TrueNASState(client).get_pool())["guid1"]
+    description = next(d for d in SENSOR_TYPES if d.key == "pool_resilver_eta")
+    sensor = _make_sensor(
+        TrueNASPoolResilverETASensor, normalized_pool, path="pool", desc=description
+    )
+
+    assert sensor.native_value == expected
+    assert sensor.native_unit_of_measurement == UnitOfTime.SECONDS
 
 
 # ---------------------------

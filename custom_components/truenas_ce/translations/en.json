@@ -359,6 +359,9 @@
             "pool_resilver_progress": {
                 "name": "Resilvering progress"
             },
+            "pool_resilver_eta": {
+                "name": "Resilvering ETA"
+            },
             "traffic_rx": {
                 "name": "RX"
             },

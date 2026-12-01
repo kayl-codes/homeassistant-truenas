@@ -207,6 +207,19 @@ def pool_resilver_progress(pool: Mapping[str, Any]) -> float | None:
     return _pool_scan_progress(pool, SCAN_FUNCTION_RESILVER)
 
 
+def pool_resilver_eta(pool: Mapping[str, Any]) -> int | None:
+    """Return the estimated resilver time remaining in seconds."""
+    if pool.get("scan_function") != SCAN_FUNCTION_RESILVER:
+        return None
+    if pool_scrub_state(pool) != SCRUB_STATE_SCANNING:
+        return None
+    seconds = pool.get("scrub_secs_left")
+    # aiotruenas defaults a missing scan.total_secs_left to zero.
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
+        return None
+    return seconds
+
+
 def _pool_scan_progress(pool: Mapping[str, Any], scan_function: str) -> float | None:
     """Read progress for the requested scan type from the shared scan fields."""
     if pool.get("scan_function") != scan_function:
