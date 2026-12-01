@@ -108,6 +108,9 @@
       "pool_scrub_progress": {
         "default": "mdi:progress-clock"
       },
+      "pool_resilver_progress": {
+        "default": "mdi:progress-clock"
+      },
       "cloudsync": {
         "default": "mdi:cloud-upload"
       },

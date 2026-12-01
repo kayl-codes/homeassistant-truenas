@@ -16,6 +16,7 @@ from .api import SECRET_SCRUB_FILTER
 from .const import (
     DOMAIN,
     LEGACY_DOMAIN,
+    SCAN_FUNCTION_RESILVER,
     SCAN_FUNCTION_SCRUB,
     SCRUB_STATE_CANCELED,
     SCRUB_STATE_FINISHED,
@@ -185,8 +186,8 @@ def pool_scrub_state(pool: Mapping[str, Any]) -> str | None:
     return state
 
 
-# Scrub states whose scan.percentage is meaningful as shown.
-_SCRUB_PROGRESS_STATES = (
+# Scan states whose scan.percentage is meaningful as shown.
+_SCAN_PROGRESS_STATES = (
     SCRUB_STATE_SCANNING,
     SCRUB_STATE_PAUSED,
     SCRUB_STATE_CANCELED,
@@ -197,19 +198,25 @@ _SCRUB_PROGRESS_STATES = (
 #   pool_scrub_progress
 # ---------------------------
 def pool_scrub_progress(pool: Mapping[str, Any]) -> float | None:
-    """Return a pool's scrub progress in percent, rounded to one decimal.
+    """Return a pool's scrub progress in percent, rounded to one decimal."""
+    return _pool_scan_progress(pool, SCAN_FUNCTION_SCRUB)
 
-    A finished scrub reads 100: TrueNAS leaves ``scan.percentage`` just below
-    it (99.91-99.99). A canceled scrub keeps the value it was stopped at. With
-    no scrub (or an unknown state) there is no progress to report, and a
-    resilver's progress is not a scrub's.
-    """
-    if pool.get("scan_function") != SCAN_FUNCTION_SCRUB:
+
+def pool_resilver_progress(pool: Mapping[str, Any]) -> float | None:
+    """Return a pool's resilver progress in percent, rounded to one decimal."""
+    return _pool_scan_progress(pool, SCAN_FUNCTION_RESILVER)
+
+
+def _pool_scan_progress(pool: Mapping[str, Any], scan_function: str) -> float | None:
+    """Read progress for the requested scan type from the shared scan fields."""
+    if pool.get("scan_function") != scan_function:
         return None
+    # aiotruenas uses scrub_* for scan fields regardless of scan.function.
     state = pool_scrub_state(pool)
     if state == SCRUB_STATE_FINISHED:
+        # TrueNAS can leave scan.percentage just below 100 after completion.
         return 100.0
-    if state not in _SCRUB_PROGRESS_STATES:
+    if state not in _SCAN_PROGRESS_STATES:
         return None
     percentage = pool.get("scrub_percentage")
     if isinstance(percentage, bool) or not isinstance(percentage, (int, float)):

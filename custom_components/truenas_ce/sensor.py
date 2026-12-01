@@ -44,6 +44,7 @@ from .entity import (
 from .helper import (
     GB_SCALED_UNITS,
     alert_action,
+    pool_resilver_progress,
     pool_scrub_progress,
     pool_scrub_state,
     scaled_data_unit,
@@ -162,6 +163,7 @@ async def async_setup_entry(
         "TrueNASDiskSensor": TrueNASDiskSensor,
         "TrueNASPoolScrubStateSensor": TrueNASPoolScrubStateSensor,
         "TrueNASPoolScrubProgressSensor": TrueNASPoolScrubProgressSensor,
+        "TrueNASPoolResilverProgressSensor": TrueNASPoolResilverProgressSensor,
         "TrueNASRsyncSensor": TrueNASRsyncSensor,
         "TrueNASReplicationSensor": TrueNASReplicationSensor,
         "TrueNASSnapshotTaskSensor": TrueNASSnapshotTaskSensor,
@@ -545,6 +547,15 @@ class TrueNASPoolScrubProgressSensor(TrueNASSensor):
     def native_value(self) -> StateType:
         """Return the scrub progress, or None when no scrub has run."""
         return pool_scrub_progress(self._data)
+
+
+class TrueNASPoolResilverProgressSensor(TrueNASSensor):
+    """Read-only pool resilver progress in percent."""
+
+    @property
+    def native_value(self) -> StateType:
+        """Return resilver progress when TrueNAS reports a resilver scan."""
+        return pool_resilver_progress(self._data)
 
 
 # ---------------------------

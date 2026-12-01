@@ -1019,6 +1019,12 @@ async def test_async_setup_entry_creates_entities_via_real_platform_setup(
     creation) exactly as production does -- not reachable via a bare-instance
     coordinator since it needs the real ``entity_platform`` context var.
     """
+    pool = {
+        "id": 1,
+        "name": "tank",
+        "guid": "guid1",
+        "scan": {"function": "RESILVER", "state": "SCANNING", "percentage": 42.5},
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -1033,12 +1039,19 @@ async def test_async_setup_entry_creates_entities_via_real_platform_setup(
 
     with patch(
         "custom_components.truenas_ce.coordinator.TrueNASAPI",
-        return_value=_fake_api(),
+        return_value=_fake_api(extra_responses={"pool.query": [pool]}),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert hass.states.async_entity_ids("sensor")
+    unique_id = format_unique_id(
+        resolve_entry_identity(entry), "pool_resilver_progress", pool["guid"]
+    )
+    entity_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, unique_id)
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "42.5"
 
 
 async def test_refresh_during_unload_leaves_no_stale_entities(

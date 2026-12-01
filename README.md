@@ -80,6 +80,11 @@ starts a new scrub. The
 `SCANNING`), and **Scrub progress** shows the percentage, 100 % once finished and the last value
 for a canceled scrub.
 
+Each pool has a read-only **Resilvering progress** sensor. It shows the percentage to one
+decimal place, 100 % on completion, and the last reported percentage if canceled. It shows
+`unknown` when TrueNAS reports no resilver scan, including when a scrub replaces it in the pool's
+scan data.
+
 ![Pool Controls](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_controls.png)
 ![Pool Diagnostics](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_diag.png)
 

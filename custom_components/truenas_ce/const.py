@@ -200,7 +200,8 @@ API_POOL_SCRUB_SCRUB = "pool.scrub.scrub"
 SCRUB_ACTION_START = "START"
 SCRUB_ACTION_PAUSE = "PAUSE"
 SCRUB_ACTION_STOP = "STOP"
-# pool.query's scan.function for a scrub (a resilver reports RESILVER).
+# Scan functions as reported in pool.query's scan.function.
+SCAN_FUNCTION_RESILVER = "RESILVER"
 SCAN_FUNCTION_SCRUB = "SCRUB"
 # Pool scan states as reported in pool.query's scan.state.
 SCRUB_STATE_SCANNING = "SCANNING"

@@ -356,6 +356,9 @@
             "pool_scrub_progress": {
                 "name": "Scrub progress"
             },
+            "pool_resilver_progress": {
+                "name": "Resilvering progress"
+            },
             "traffic_rx": {
                 "name": "RX"
             },

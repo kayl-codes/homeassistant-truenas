@@ -24,6 +24,7 @@ from custom_components.truenas_ce.sensor import (
     TrueNASCloudsyncSensor,
     TrueNASDatasetSensor,
     TrueNASDiskSensor,
+    TrueNASPoolResilverProgressSensor,
     TrueNASPoolScrubProgressSensor,
     TrueNASPoolScrubStateSensor,
     TrueNASReplicationSensor,
@@ -455,6 +456,43 @@ def test_pool_scrub_progress_sensor_finished_reads_100() -> None:
         path="pool",
     )
     assert sensor.native_value == 100.0
+
+
+@pytest.mark.parametrize(
+    ("scan", "expected"),
+    [
+        ({"function": "RESILVER", "state": "SCANNING", "percentage": 0}, 0.0),
+        ({"function": "RESILVER", "state": "SCANNING", "percentage": 42.57}, 42.6),
+        ({"function": "RESILVER", "state": "FINISHED", "percentage": 99.91}, 100.0),
+        ({"function": "RESILVER", "state": "CANCELED", "percentage": 35.21}, 35.2),
+        ({"function": "RESILVER", "state": "SCANNING", "percentage": None}, None),
+        ({"function": "SCRUB", "state": "SCANNING", "percentage": 42.57}, None),
+        ({"function": "SCRUB", "state": "FINISHED", "percentage": 99.91}, None),
+        (None, None),
+    ],
+)
+async def test_pool_resilver_progress_sensor(
+    scan: dict | None, expected: float | None
+) -> None:
+    """Follow TrueNAS pool scans through aiotruenas's normalization."""
+    from aiotruenas import TrueNASState
+
+    client = MagicMock()
+    client.call = AsyncMock(
+        side_effect=lambda method, *args, **kwargs: (
+            [{"id": 1, "name": "tank", "guid": "guid1", "scan": scan}]
+            if method == "pool.query"
+            else []
+        )
+    )
+    pool = (await TrueNASState(client).get_pool())["guid1"]
+    description = next(d for d in SENSOR_TYPES if d.key == "pool_resilver_progress")
+    sensor = _make_sensor(
+        TrueNASPoolResilverProgressSensor, pool, path="pool", desc=description
+    )
+
+    assert sensor.native_value == expected
+    assert sensor.native_unit_of_measurement == PERCENTAGE
 
 
 # ---------------------------
