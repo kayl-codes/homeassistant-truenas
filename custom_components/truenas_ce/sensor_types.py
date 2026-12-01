@@ -669,6 +669,8 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
     TrueNASSensorEntityDescription(
         key="pool_scrub_eta",
         translation_key="pool_scrub_eta",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
         ha_group="Pools",
@@ -698,6 +700,8 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
     TrueNASSensorEntityDescription(
         key="pool_resilver_eta",
         translation_key="pool_resilver_eta",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=None,
         entity_category=EntityCategory.DIAGNOSTIC,
         ha_group="Pools",

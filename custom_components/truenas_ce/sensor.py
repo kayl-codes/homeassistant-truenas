@@ -568,7 +568,7 @@ class TrueNASPoolResilverETASensor(TrueNASSensor):
 
     @property
     def native_value(self) -> StateType:
-        """Return the formatted estimate of the remaining resilver time."""
+        """Return the estimated resilver time remaining in seconds."""
         return pool_scan_remaining_time(self._data, SCAN_FUNCTION_RESILVER)
 
 
@@ -577,7 +577,7 @@ class TrueNASPoolScrubETASensor(TrueNASSensor):
 
     @property
     def native_value(self) -> StateType:
-        """Return the formatted estimate of the remaining scrub time."""
+        """Return the estimated scrub time remaining in seconds."""
         return pool_scan_remaining_time(self._data, SCAN_FUNCTION_SCRUB)
 
 

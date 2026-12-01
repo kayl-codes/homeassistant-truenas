@@ -207,8 +207,8 @@ def pool_resilver_progress(pool: Mapping[str, Any]) -> float | None:
     return _pool_scan_progress(pool, SCAN_FUNCTION_RESILVER)
 
 
-def pool_scan_remaining_time(pool: Mapping[str, Any], scan_function: str) -> str | None:
-    """Format the estimated time remaining for the requested active scan."""
+def pool_scan_remaining_time(pool: Mapping[str, Any], scan_function: str) -> int | None:
+    """Return the estimated remaining seconds for the requested active scan."""
     if pool.get("scan_function") != scan_function:
         return None
     if pool_scrub_state(pool) != SCRUB_STATE_SCANNING:
@@ -217,12 +217,7 @@ def pool_scan_remaining_time(pool: Mapping[str, Any], scan_function: str) -> str
     # aiotruenas defaults a missing scan.total_secs_left to zero.
     if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
         return None
-    hours, minutes = divmod(seconds // 60, 60)
-    if hours:
-        return f"{hours} h {minutes} min"
-    if minutes:
-        return f"{minutes} min"
-    return f"{seconds} s"
+    return seconds
 
 
 def _pool_scan_progress(pool: Mapping[str, Any], scan_function: str) -> float | None:

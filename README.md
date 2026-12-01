@@ -87,8 +87,8 @@ decimal place, 100 % on completion, and the last reported percentage if canceled
 scan data.
 
 The read-only **Resilvering estimated time remaining** sensor shows `unknown` when no resilver is
-running or TrueNAS has not reported a positive estimate. Both remaining-time sensors report text:
-hours and minutes (such as `1 h 20 min`), minutes below an hour, or seconds below a minute.
+running or TrueNAS has not reported a positive estimate. Like UPS runtime, both remaining-time
+sensors report numeric durations in seconds and let Home Assistant handle display and unit conversion.
 
 ![Pool Controls](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_controls.png)
 ![Pool Diagnostics](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/pool_diag.png)
