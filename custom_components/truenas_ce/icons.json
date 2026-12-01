@@ -108,6 +108,9 @@
       "pool_scrub_progress": {
         "default": "mdi:progress-clock"
       },
+      "pool_scrub_eta": {
+        "default": "mdi:timer-outline"
+      },
       "pool_resilver_progress": {
         "default": "mdi:progress-clock"
       },

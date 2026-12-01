@@ -30,6 +30,8 @@ from .const import (
     CONF_DATASET_PASSPHRASES,
     DEFAULT_DATA_UNIT,
     DOMAIN,
+    SCAN_FUNCTION_RESILVER,
+    SCAN_FUNCTION_SCRUB,
     SIGNAL_UPDATE_SENSORS,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
@@ -44,8 +46,8 @@ from .entity import (
 from .helper import (
     GB_SCALED_UNITS,
     alert_action,
-    pool_resilver_eta,
     pool_resilver_progress,
+    pool_scan_eta,
     pool_scrub_progress,
     pool_scrub_state,
     scaled_data_unit,
@@ -164,6 +166,7 @@ async def async_setup_entry(
         "TrueNASDiskSensor": TrueNASDiskSensor,
         "TrueNASPoolScrubStateSensor": TrueNASPoolScrubStateSensor,
         "TrueNASPoolScrubProgressSensor": TrueNASPoolScrubProgressSensor,
+        "TrueNASPoolScrubETASensor": TrueNASPoolScrubETASensor,
         "TrueNASPoolResilverProgressSensor": TrueNASPoolResilverProgressSensor,
         "TrueNASPoolResilverETASensor": TrueNASPoolResilverETASensor,
         "TrueNASRsyncSensor": TrueNASRsyncSensor,
@@ -566,7 +569,16 @@ class TrueNASPoolResilverETASensor(TrueNASSensor):
     @property
     def native_value(self) -> StateType:
         """Return the estimated resilver time remaining in seconds."""
-        return pool_resilver_eta(self._data)
+        return pool_scan_eta(self._data, SCAN_FUNCTION_RESILVER)
+
+
+class TrueNASPoolScrubETASensor(TrueNASSensor):
+    """Read-only estimated pool scrub time remaining."""
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the estimated scrub time remaining in seconds."""
+        return pool_scan_eta(self._data, SCAN_FUNCTION_SCRUB)
 
 
 # ---------------------------

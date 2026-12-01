@@ -31,6 +31,7 @@ from custom_components.truenas_ce.sensor import (
     TrueNASDiskSensor,
     TrueNASPoolResilverETASensor,
     TrueNASPoolResilverProgressSensor,
+    TrueNASPoolScrubETASensor,
     TrueNASPoolScrubProgressSensor,
     TrueNASPoolScrubStateSensor,
     TrueNASReplicationSensor,
@@ -502,22 +503,36 @@ async def test_pool_resilver_progress_sensor(
 
 
 @pytest.mark.parametrize(
-    ("function", "state", "fields", "expected"),
+    ("function", "state", "fields", "scrub_eta", "resilver_eta"),
     [
-        ("RESILVER", "SCANNING", {"total_secs_left": 4800}, 4800),
-        ("RESILVER", "SCANNING", {}, None),
-        ("RESILVER", "SCANNING", {"total_secs_left": None}, None),
-        ("RESILVER", "SCANNING", {"total_secs_left": -1}, None),
-        ("RESILVER", "SCANNING", {"total_secs_left": True}, None),
-        ("RESILVER", "FINISHED", {"total_secs_left": 100}, None),
-        ("RESILVER", "CANCELED", {"total_secs_left": 100}, None),
-        ("SCRUB", "SCANNING", {"total_secs_left": 100}, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": 4800}, None, 4800),
+        ("RESILVER", "SCANNING", {}, None, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": None}, None, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": -1}, None, None),
+        ("RESILVER", "SCANNING", {"total_secs_left": True}, None, None),
+        ("RESILVER", "FINISHED", {"total_secs_left": 100}, None, None),
+        ("RESILVER", "CANCELED", {"total_secs_left": 100}, None, None),
+        ("SCRUB", "SCANNING", {"total_secs_left": 100}, 100, None),
+        ("SCRUB", "SCANNING", {}, None, None),
+        ("SCRUB", "FINISHED", {"total_secs_left": 100}, None, None),
+        ("SCRUB", "CANCELED", {"total_secs_left": 100}, None, None),
+        (
+            "SCRUB",
+            "SCANNING",
+            {"total_secs_left": 100, "pause": {"$date": 1792962000000}},
+            None,
+            None,
+        ),
     ],
 )
-async def test_pool_resilver_eta_sensor(
-    function: str, state: str, fields: dict, expected: int | None
+async def test_pool_scan_eta_sensors(
+    function: str,
+    state: str,
+    fields: dict,
+    scrub_eta: int | None,
+    resilver_eta: int | None,
 ) -> None:
-    """Only an active resilver with an estimate reports a duration."""
+    """Only the matching active scan reports an estimated duration."""
     from aiotruenas import TrueNASState
 
     pool = {
@@ -533,13 +548,16 @@ async def test_pool_resilver_eta_sensor(
         )
     )
     normalized_pool = (await TrueNASState(client).get_pool())["guid1"]
-    description = next(d for d in SENSOR_TYPES if d.key == "pool_resilver_eta")
-    sensor = _make_sensor(
-        TrueNASPoolResilverETASensor, normalized_pool, path="pool", desc=description
-    )
-
-    assert sensor.native_value == expected
-    assert sensor.native_unit_of_measurement == UnitOfTime.SECONDS
+    descriptions = {d.key: d for d in SENSOR_TYPES}
+    for key, sensor_class, expected in (
+        ("pool_scrub_eta", TrueNASPoolScrubETASensor, scrub_eta),
+        ("pool_resilver_eta", TrueNASPoolResilverETASensor, resilver_eta),
+    ):
+        sensor = _make_sensor(
+            sensor_class, normalized_pool, path="pool", desc=descriptions[key]
+        )
+        assert sensor.native_value == expected
+        assert sensor.native_unit_of_measurement == UnitOfTime.SECONDS
 
 
 # ---------------------------

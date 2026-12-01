@@ -78,7 +78,8 @@ that check and the action cannot be caught: if the scrub was stopped there in th
 starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
 `SCANNING`), and **Scrub progress** shows the percentage, 100 % once finished and the last value
-for a canceled scrub.
+for a canceled scrub. The read-only **Scrub ETA** sensor shows TrueNAS's estimated remaining
+duration, or `unknown` when the scrub is paused, not running, or has no positive estimate.
 
 Each pool has a read-only **Resilvering progress** sensor. It shows the percentage to one
 decimal place, 100 % on completion, and the last reported percentage if canceled. It shows

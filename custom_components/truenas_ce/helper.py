@@ -207,9 +207,9 @@ def pool_resilver_progress(pool: Mapping[str, Any]) -> float | None:
     return _pool_scan_progress(pool, SCAN_FUNCTION_RESILVER)
 
 
-def pool_resilver_eta(pool: Mapping[str, Any]) -> int | None:
-    """Return the estimated resilver time remaining in seconds."""
-    if pool.get("scan_function") != SCAN_FUNCTION_RESILVER:
+def pool_scan_eta(pool: Mapping[str, Any], scan_function: str) -> int | None:
+    """Return the estimated remaining seconds for the requested active scan."""
+    if pool.get("scan_function") != scan_function:
         return None
     if pool_scrub_state(pool) != SCRUB_STATE_SCANNING:
         return None
