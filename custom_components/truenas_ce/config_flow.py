@@ -494,7 +494,12 @@ def _probe_candidates(host: str, port: int | None) -> list[str]:
     custom port or reverse proxy is no longer misread as "not TrueNAS".
     ``aiotruenas`` builds its URL from the host verbatim, so ``host:port`` is
     a valid host string here (see ``helper.sanitize_host``).
+
+    ``host`` is normalised here as well (idempotent): a bare IPv6 address
+    must be bracketed *before* the port is appended, or ``fe80::1`` plus 8443
+    would read as the different address ``fe80::1:8443``.
     """
+    host = sanitize_host(host)
     if port is None or port in _DEFAULT_WS_PORTS:
         return [host]
     return [host, f"{host}:{port}"]

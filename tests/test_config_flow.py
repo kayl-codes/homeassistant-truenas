@@ -50,7 +50,6 @@ from custom_components.truenas_ce.const import (
     ERR_TIMEOUT,
     LEGACY_DOMAIN,
 )
-from custom_components.truenas_ce.helper import sanitize_host
 
 
 # ---------------------------
@@ -636,12 +635,12 @@ def test_probe_candidates_from_discovered_host(
 ) -> None:
     """A bare IPv6 address from mDNS is bracketed before the port is appended.
 
-    The zeroconf step passes ``sanitize_host(discovery_info.host)`` to the
-    probe, so the fallback candidate is "[fe80::1]:8443" (which TrueNASAPI
-    splits into host and port), never the ambiguous "fe80::1:8443".
+    ``_probe_candidates`` normalises the host itself, so even a raw discovered
+    address gives the fallback "[fe80::1]:8443" (which TrueNASAPI splits into
+    host and port), never the ambiguous "fe80::1:8443". The raw address goes
+    in on purpose: the test must not do the bracketing for the code under test.
     """
-    host = sanitize_host(discovered)
-    assert config_flow._probe_candidates(host, port) == expected
+    assert config_flow._probe_candidates(discovered, port) == expected
 
 
 async def test_probe_is_truenas_true_when_disconnect_raises() -> None:
