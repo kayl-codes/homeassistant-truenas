@@ -14,11 +14,34 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Added
+- **Resilvering sensors and scan time remaining.** Each pool gets five read-only diagnostic
+  sensors for a resilver (**Resilvering started**, **Resilvering finished**, **Resilvering
+  state**, **Resilvering progress** and **Resilvering time remaining**) and a **Scrub time
+  remaining** sensor. They read the pool scan data the integration already fetches, and add no
+  controls. The resilvering sensors show `unknown` while the pool's scan record is not a
+  resilver; **Resilvering progress** shows 100 % once finished and the last value for a
+  canceled resilver. Both time-remaining sensors report TrueNAS's estimate as a duration, and
+  only while the matching scan is running (not paused) with a positive estimate. Per the
+  contributor, only **Resilvering progress** was checked on a running Home Assistant instance;
+  the other new sensors are covered by automated tests only. Thanks @zxcvbnm3057 for the
+  contribution! (#245)
+
 ### Changed
 - The install and removal instructions in the README now cover the Home Assistant Marketplace (HACS is built into Home Assistant since 2026.11), and the HACS-only install steps are wrapped in the `ha-marketplace:exclude` markers that Home Assistant 2026.12 honours. Not yet verified against the 2026.12 Marketplace page.
 - On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
   TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
   Assistant versions keep the previous behaviour. (#244)
+
+### Fixed
+- **The scrub sensors showed a resilver's values.** TrueNAS keeps a single scan record per
+  pool, so after a resilver **Scrub state**, **Scrub started** and **Scrub finished** showed
+  the resilver's state and timestamps. They now show `unknown` while the record is not a scrub,
+  as **Scrub progress** already did. The attributes `scrub_state`, `scrub_start`, `scrub_end`
+  and `scrub_secs_left` (on the pool's free, size, allocated, usage and fragmentation sensors
+  and its health binary sensor) are left out for the same time, so check automations that read
+  them. This also means the last scrub's start and end time are not shown after a resilver
+  until the next scrub. Not yet verified against a real resilver. (#246)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 

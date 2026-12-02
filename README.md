@@ -79,7 +79,8 @@ starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
 `SCANNING`), and **Scrub progress** shows the percentage, 100 % once finished and the last value
 for a canceled scrub. A pool keeps a single scan record, so while it holds a resilver instead of
-a scrub, **Scrub state**, **Scrub progress**, **Scrub start** and **Scrub end** show `unknown`.
+a scrub, **Scrub state**, **Scrub progress**, **Scrub started** and **Scrub finished** show
+`unknown`, and the pool's `scrub_*` attributes are left out.
 The read-only **Scrub time remaining** sensor shows TrueNAS's
 estimate, or `unknown` when the scrub is paused, not running, or has no positive estimate.
 
