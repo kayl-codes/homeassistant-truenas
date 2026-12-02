@@ -50,6 +50,7 @@ from custom_components.truenas_ce.const import (
     ERR_TIMEOUT,
     LEGACY_DOMAIN,
 )
+from custom_components.truenas_ce.helper import sanitize_host
 
 
 # ---------------------------
@@ -615,6 +616,32 @@ async def test_probe_is_truenas_tries_ipv6_port_candidate_with_real_client() -> 
         call("[::1]", "-", verify_ssl=False, use_tls=True, port=8443),
     ]
     assert connect.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("discovered", "port", "expected"),
+    [
+        ("fe80::1", 8443, ["[fe80::1]", "[fe80::1]:8443"]),
+        ("FE80::1%eth0", 8443, ["[fe80::1%eth0]", "[fe80::1%eth0]:8443"]),
+        ("2001:db8::5", 8443, ["[2001:db8::5]", "[2001:db8::5]:8443"]),
+        ("nas.local", 8443, ["nas.local", "nas.local:8443"]),
+        ("192.168.1.10", 8443, ["192.168.1.10", "192.168.1.10:8443"]),
+        ("fe80::1", 80, ["[fe80::1]"]),
+        ("fe80::1", 443, ["[fe80::1]"]),
+        ("fe80::1", None, ["[fe80::1]"]),
+    ],
+)
+def test_probe_candidates_from_discovered_host(
+    discovered: str, port: int | None, expected: list[str]
+) -> None:
+    """A bare IPv6 address from mDNS is bracketed before the port is appended.
+
+    The zeroconf step passes ``sanitize_host(discovery_info.host)`` to the
+    probe, so the fallback candidate is "[fe80::1]:8443" (which TrueNASAPI
+    splits into host and port), never the ambiguous "fe80::1:8443".
+    """
+    host = sanitize_host(discovered)
+    assert config_flow._probe_candidates(host, port) == expected
 
 
 async def test_probe_is_truenas_true_when_disconnect_raises() -> None:
