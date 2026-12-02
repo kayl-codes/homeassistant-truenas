@@ -492,8 +492,12 @@ def _probe_candidates(host: str, port: int | None) -> list[str]:
     (443) is not forced onto the advertised plain-HTTP port. A genuinely
     non-default port is appended as a fallback, so an instance behind a
     custom port or reverse proxy is no longer misread as "not TrueNAS".
-    ``aiotruenas`` builds its URL from the host verbatim, so ``host:port`` is
-    a valid host string here (see ``helper.sanitize_host``).
+    ``host:port`` is a valid host string for ``TrueNASAPI`` (see
+    ``helper.sanitize_host``): a hostname or IPv4 address with a port reaches
+    ``aiotruenas`` verbatim, while a bracketed IPv6 address with a port
+    (``[fe80::1]:8443``) is split into the client's host and ``port=``
+    arguments, because aiotruenas 1.10.0 refuses that form as a host (see
+    ``api._split_ipv6_port``).
 
     ``host`` is normalised here as well (idempotent): a bare IPv6 address
     must be bracketed *before* the port is appended, or ``fe80::1`` plus 8443
