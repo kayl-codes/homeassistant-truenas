@@ -620,6 +620,7 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
         data_name="name",
         data_uid=None,
         data_reference="guid",
+        func="TrueNASPoolScrubDetailsSensor",
     ),
     TrueNASSensorEntityDescription(
         key="pool_scrub_end",
@@ -634,6 +635,7 @@ SENSOR_TYPES: tuple[TrueNASSensorEntityDescription, ...] = (
         data_name="name",
         data_uid=None,
         data_reference="guid",
+        func="TrueNASPoolScrubDetailsSensor",
     ),
     TrueNASSensorEntityDescription(
         key="pool_scrub_state",

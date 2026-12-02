@@ -172,6 +172,7 @@ async def async_setup_entry(
             TrueNASPoolResilverRemainingTimeSensor
         ),
         "TrueNASPoolResilverDetailsSensor": TrueNASPoolResilverDetailsSensor,
+        "TrueNASPoolScrubDetailsSensor": TrueNASPoolScrubDetailsSensor,
         "TrueNASRsyncSensor": TrueNASRsyncSensor,
         "TrueNASReplicationSensor": TrueNASReplicationSensor,
         "TrueNASSnapshotTaskSensor": TrueNASSnapshotTaskSensor,
@@ -541,8 +542,28 @@ class TrueNASPoolScrubStateSensor(TrueNASSensor):
 
     @property
     def native_value(self) -> StateType:
-        """Return the scrub state as TrueNAS reports it, or PAUSED."""
+        """Return the scrub state as TrueNAS reports it, or PAUSED.
+
+        A pool keeps one scan record, so after a resilver it holds the
+        resilver's state; that is not a scrub state.
+        """
+        if self._data.get("scan_function") != SCAN_FUNCTION_SCRUB:
+            return None
         return pool_scrub_state(self._data)
+
+
+# ---------------------------
+#   TrueNASPoolScrubDetailsSensor
+# ---------------------------
+class TrueNASPoolScrubDetailsSensor(TrueNASSensor):
+    """Scrub start and end time, reported only for a scrub scan."""
+
+    @property
+    def native_value(self) -> StateType | date | datetime | Decimal:
+        """Return the timestamp, or None while the scan record is a resilver."""
+        if self._data.get("scan_function") != SCAN_FUNCTION_SCRUB:
+            return None
+        return super().native_value
 
 
 # ---------------------------
