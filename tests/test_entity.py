@@ -12,8 +12,12 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from custom_components.truenas_ce.binary_sensor_types import (
+    DEVICE_ATTRIBUTES_POOL as BINARY_SENSOR_POOL_ATTRIBUTES,
+)
 from custom_components.truenas_ce.const import CONF_SYSTEM_ID, DOMAIN
 from custom_components.truenas_ce.entity import (
+    _SCRUB_ATTRIBUTES,
     TrueNASEntity,
     TrueNASEntityDescription,
     _append_if_new,
@@ -35,6 +39,9 @@ from custom_components.truenas_ce.entity import (
     remove_entities_added_during_unload,
     resolve_entry_identity,
     shorten_free_text_name,
+)
+from custom_components.truenas_ce.sensor_types import (
+    DEVICE_ATTRIBUTES_POOL as SENSOR_POOL_ATTRIBUTES,
 )
 from custom_components.truenas_ce.sensor_types import TrueNASSensorEntityDescription
 
@@ -983,6 +990,41 @@ def test_extra_state_attributes_includes_attribution_and_listed_fields() -> None
     attrs = entity.extra_state_attributes
     assert attrs["model"] == "WD Red"
     assert "attribution" in attrs
+
+
+@pytest.mark.parametrize(
+    ("function", "shown"),
+    [("SCRUB", True), ("RESILVER", False), ("unknown", False), (None, False)],
+)
+def test_extra_state_attributes_scrub_fields_only_for_a_scrub(
+    function: str | None, shown: bool
+) -> None:
+    """A pool has one scan record; a resilver's values are not scrub attributes."""
+    scrub_fields = ("scrub_state", "scrub_start", "scrub_end", "scrub_secs_left")
+    desc = TrueNASSensorEntityDescription(
+        key="pool_status",
+        name="Status",
+        data_path="disk",  # the _make_entity helper seeds this path
+        data_reference="guid",
+        data_attributes_list=("path", *scrub_fields),
+    )
+    data = {
+        "guid": "g1",
+        "path": "/mnt/tank",
+        "scan_function": function,
+    } | dict.fromkeys(scrub_fields, "x")
+    attrs = _make_entity(uid="p1", data=data, description=desc).extra_state_attributes
+    assert attrs["path"] == "/mnt/tank"
+    assert all((field in attrs) is shown for field in scrub_fields)
+
+
+@pytest.mark.parametrize(
+    "attributes", [SENSOR_POOL_ATTRIBUTES, BINARY_SENSOR_POOL_ATTRIBUTES]
+)
+def test_every_scrub_pool_attribute_is_filtered(attributes: tuple[str, ...]) -> None:
+    """A new ``scrub_*`` pool attribute must be added to the scan-record filter."""
+    listed = {name for name in attributes if name.startswith("scrub_")}
+    assert listed == _SCRUB_ATTRIBUTES
 
 
 def test_raise_unsupported_raises_service_validation_error() -> None:

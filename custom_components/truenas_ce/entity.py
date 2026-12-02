@@ -31,6 +31,7 @@ from .const import (
     CONF_SYSTEM_ID,
     DEFAULT_BEHAVIORS,
     DOMAIN,
+    SCAN_FUNCTION_SCRUB,
     SIGNAL_UPDATE_SENSORS,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
@@ -39,6 +40,12 @@ _LOGGER = getLogger(__name__)
 _LOGGER.addFilter(SECRET_SCRUB_FILTER)
 
 _UNKNOWN_KEY = "<unknown>"
+
+# Pool fields read from the pool's single scan record: they describe a scrub
+# only while that record is one, not after a resilver replaced it.
+_SCRUB_ATTRIBUTES = frozenset(
+    {"scrub_state", "scrub_start", "scrub_end", "scrub_secs_left"}
+)
 
 
 # ---------------------------
@@ -1368,8 +1375,11 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator], Entity):
         override that generic fallback, as done for "uuids".
         """
         attributes = dict(super().extra_state_attributes or {})
+        hidden: frozenset[str] = frozenset()
+        if self._data.get("scan_function") != SCAN_FUNCTION_SCRUB:
+            hidden = _SCRUB_ATTRIBUTES
         for variable in self.entity_description.data_attributes_list:
-            if variable in self._data:
+            if variable in self._data and variable not in hidden:
                 attributes[variable] = self._data[variable]
 
         return attributes
