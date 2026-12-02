@@ -2375,7 +2375,10 @@ def test_init_rejected_host_raises_config_entry_error(
     assert excinfo.value.translation_key == "invalid_host"
     # The host stays out of the message: it may carry "user:key@" userinfo.
     assert not excinfo.value.translation_placeholders
-    assert isinstance(excinfo.value.__cause__, ValueError)
+    # Not chained: HA logs the setup traceback with its cause, and the library's
+    # error text could one day include the rejected host (and its userinfo).
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ is True
     # The key must resolve to a real message, or the UI would show the raw key.
     strings = json.loads(
         (repo_root / "custom_components" / "truenas_ce" / "strings.json").read_text(

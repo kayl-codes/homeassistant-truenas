@@ -738,16 +738,19 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 config_entry.data[CONF_API_KEY],
                 config_entry.data[CONF_VERIFY_SSL],
             )
-        except ValueError as err:
+        except ValueError:
             # aiotruenas validates the host and rejects strings an older release
             # accepted (e.g. "user@nas", a space). Without this, a stored host
             # like that ends setup in an unexplained "unexpected error" instead
             # of a message that says what to fix. The message leaves the host
             # out on purpose: sanitize_host keeps URL userinfo ("user:key@"),
-            # which must not reach the UI or the log.
+            # which must not reach the UI or the log. The ValueError is not
+            # chained either (``from None``): Home Assistant logs the setup
+            # traceback including the cause, and the library's wording is not
+            # ours to rely on to keep the host out of it.
             raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="invalid_host"
-            ) from err
+            ) from None
         # Normalized TrueNAS domain state (aiotruenas.domain.state.TrueNASState),
         # incrementally taking over the parse_api(...) normalization this
         # coordinator used to do inline -- see MIGRATION_PLAN.md in the
