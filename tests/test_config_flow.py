@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 from aiotruenas import TrueNASClient
@@ -30,6 +30,7 @@ from aiotruenas.exceptions import (
 )
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL
 
+from custom_components.truenas_ce import api as api_module
 from custom_components.truenas_ce import config_flow, const
 from custom_components.truenas_ce.config_flow import (
     TrueNASConfigFlow,
@@ -601,9 +602,18 @@ async def test_probe_is_truenas_tries_ipv6_port_candidate_with_real_client() -> 
     over separately, so discovery on a non-default port keeps working for IPv6.
     """
     connect = AsyncMock(side_effect=TrueNASConnectionRefusedError("refused"))
-    with patch("aiotruenas.TrueNASClient.connect", connect):
+    with (
+        patch("aiotruenas.TrueNASClient.connect", connect),
+        # wraps= keeps the real client, so only the constructor arguments are seen.
+        patch.object(api_module, "TrueNASClient", wraps=TrueNASClient) as client_cls,
+    ):
         assert await TrueNASConfigFlow._probe_is_truenas("[::1]", 8443) is None
-    # Both candidates ("[::1]" and "[::1]:8443") were constructed and probed.
+    # The bare host is probed first, then the fallback "[::1]:8443", which
+    # reaches the client as host "[::1]" with port=8443.
+    assert client_cls.call_args_list == [
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=None),
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=8443),
+    ]
     assert connect.await_count == 2
 
 
