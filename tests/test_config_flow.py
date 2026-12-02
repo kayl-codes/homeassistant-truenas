@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
+from aiotruenas import TrueNASClient
 from aiotruenas.exceptions import (
     TrueNASAuthenticationError,
     TrueNASConnectionRefusedError,
@@ -534,6 +535,44 @@ async def test_probe_is_truenas_false_when_connect_raises() -> None:
         assert await TrueNASConfigFlow._probe_is_truenas("1.2.3.4") is None
     assert mock_api.call_count == 1
     assert api.disconnect.await_count == 1
+
+
+async def test_probe_is_truenas_skips_host_the_client_rejects(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A candidate aiotruenas refuses at construction is "not TrueNAS", not a crash.
+
+    aiotruenas 1.10.0 raises ValueError for a host with "@" or a space before
+    any connection is made. The real client is used on purpose.
+    """
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ValueError) as rejected:
+        TrueNASClient("user@nas.local", "-")
+    connect = AsyncMock(side_effect=TrueNASConnectionRefusedError("refused"))
+    with patch("aiotruenas.TrueNASClient.connect", connect):
+        assert await TrueNASConfigFlow._probe_is_truenas("user@nas.local") is None
+    connect.assert_not_awaited()
+    probe_records = [r for r in caplog.records if r.name == config_flow.__name__]
+    assert [(r.levelno, r.getMessage()) for r in probe_records] == [
+        (
+            logging.DEBUG,
+            f"TrueNAS probe candidate 'user@nas.local' is not a usable host: "
+            f"{rejected.value}",
+        )
+    ]
+
+
+async def test_probe_is_truenas_tries_ipv6_port_candidate_with_real_client() -> None:
+    """The ``[ipv6]:port`` fallback candidate still reaches connect().
+
+    aiotruenas 1.10.0 refuses that string as a host; TrueNASAPI hands the port
+    over separately, so discovery on a non-default port keeps working for IPv6.
+    """
+    connect = AsyncMock(side_effect=TrueNASConnectionRefusedError("refused"))
+    with patch("aiotruenas.TrueNASClient.connect", connect):
+        assert await TrueNASConfigFlow._probe_is_truenas("[::1]", 8443) is None
+    # Both candidates ("[::1]" and "[::1]:8443") were constructed and probed.
+    assert connect.await_count == 2
 
 
 async def test_probe_is_truenas_true_when_disconnect_raises() -> None:

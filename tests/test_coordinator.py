@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -35,7 +37,7 @@ from aiotruenas.exceptions import (
     TrueNASMalformedResponseError,
 )
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_NAME, CONF_VERIFY_SSL
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
@@ -2342,6 +2344,45 @@ async def test_init_seeds_connection_failing_from_hass_data() -> None:
     assert coord._version_parse_warned is False
     # The scrub buttons serialize on it (#204); the test fake has its own.
     assert isinstance(coord.scrub_lock, asyncio.Lock)
+
+
+@pytest.mark.parametrize("host", ["user@nas.local", "nas local", ""])
+def test_init_rejected_host_raises_config_entry_error(
+    host: str, repo_root: Path
+) -> None:
+    """A stored host aiotruenas refuses ends setup with a translated error.
+
+    aiotruenas 1.10.0 validates the host in the client constructor and raises
+    ValueError for strings 1.9.0 still accepted. The real client is used on
+    purpose; if "DID NOT RAISE" shows up after an aiotruenas upgrade, it relaxed
+    its host validation: drop that host from this list.
+    """
+    entry = _config_entry_stub(host=host)
+    entry.options = {}
+    entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
+    hass = SimpleNamespace(data={})
+
+    with (
+        patch.object(
+            coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
+        ),
+        patch.object(coordinator_module, "TrueNASState"),
+        pytest.raises(ConfigEntryError) as excinfo,
+    ):
+        TrueNASCoordinator(hass, entry)
+
+    assert excinfo.value.translation_domain == coordinator_module.DOMAIN
+    assert excinfo.value.translation_key == "invalid_host"
+    # The host stays out of the message: it may carry "user:key@" userinfo.
+    assert not excinfo.value.translation_placeholders
+    assert isinstance(excinfo.value.__cause__, ValueError)
+    # The key must resolve to a real message, or the UI would show the raw key.
+    strings = json.loads(
+        (repo_root / "custom_components" / "truenas_ce" / "strings.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert strings["exceptions"][excinfo.value.translation_key]["message"]
 
 
 async def test_initial_alerts_defaults_match_aiotruenas_keys() -> None:

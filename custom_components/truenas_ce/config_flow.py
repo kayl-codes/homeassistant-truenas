@@ -517,7 +517,20 @@ async def _async_probe_candidate(host: str) -> bool:
     surfaces as a *failed* connect with ``api.error == ERR_INVALID_KEY``; a
     successful connect with the bogus key is not a TrueNAS answer either.
     """
-    api = TrueNASAPI(host, "-", verify_ssl=False, scheme="wss")
+    try:
+        api = TrueNASAPI(host, "-", verify_ssl=False, scheme="wss")
+    except ValueError as err:
+        # aiotruenas rejects some host strings (e.g. one with "@" or a space)
+        # before any connection is made; such a candidate cannot be TrueNAS, and
+        # one bad candidate must not abort discovery for the remaining ones.
+        # The candidate comes from an mDNS announcement, so it carries no
+        # credentials; aiotruenas leaves the host out of its message anyway.
+        _LOGGER.debug(
+            "TrueNAS probe candidate %r is not a usable host: %s",
+            host,
+            scrub_exception(err),
+        )
+        return False
     try:
         if await _async_try_connect(api, host, "probe is not reachable"):
             return False

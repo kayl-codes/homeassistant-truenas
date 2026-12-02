@@ -39,7 +39,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    HomeAssistantError,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.recorder import get_instance
@@ -728,11 +732,22 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         }
 
-        self.api = TrueNASAPI(
-            config_entry.data[CONF_HOST],
-            config_entry.data[CONF_API_KEY],
-            config_entry.data[CONF_VERIFY_SSL],
-        )
+        try:
+            self.api = TrueNASAPI(
+                config_entry.data[CONF_HOST],
+                config_entry.data[CONF_API_KEY],
+                config_entry.data[CONF_VERIFY_SSL],
+            )
+        except ValueError as err:
+            # aiotruenas validates the host and rejects strings an older release
+            # accepted (e.g. "user@nas", a space). Without this, a stored host
+            # like that ends setup in an unexplained "unexpected error" instead
+            # of a message that says what to fix. The message leaves the host
+            # out on purpose: sanitize_host keeps URL userinfo ("user:key@"),
+            # which must not reach the UI or the log.
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="invalid_host"
+            ) from err
         # Normalized TrueNAS domain state (aiotruenas.domain.state.TrueNASState),
         # incrementally taking over the parse_api(...) normalization this
         # coordinator used to do inline -- see MIGRATION_PLAN.md in the
