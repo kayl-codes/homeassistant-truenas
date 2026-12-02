@@ -599,6 +599,19 @@ def _host_without_port(host: str) -> str:
 
 
 # ---------------------------
+#   _host_for_log
+# ---------------------------
+def _host_for_log(host: object) -> str:
+    """Return ``host`` without URL userinfo (``user:pass@``) for a log line.
+
+    ``sanitize_host`` keeps userinfo, and aiotruenas 1.10.0 now rejects such a
+    host in its constructor, so the rejected value is exactly what gets logged.
+    Unlike ``_host_without_port`` this keeps the port.
+    """
+    return str(host).rpartition("@")[2]
+
+
+# ---------------------------
 #   _normalize_ip
 # ---------------------------
 def _normalize_ip(value: str) -> str | None:
@@ -748,7 +761,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
             errors[CONF_HOST] = ERR_INVALID_HOSTNAME
             _LOGGER.error(
                 "TrueNAS host %r is not a usable hostname or IP address",
-                config.get(CONF_HOST),
+                _host_for_log(config.get(CONF_HOST)),
             )
             return
 

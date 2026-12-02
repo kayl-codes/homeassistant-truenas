@@ -380,6 +380,38 @@ async def test_validate_connection_invalid_host_sets_error() -> None:
     assert errors[CONF_HOST] == config_flow.ERR_INVALID_HOSTNAME
 
 
+@pytest.mark.parametrize(
+    ("host", "logged"),
+    [
+        ("user:secret@nas.local", "nas.local"),
+        ("user:p@ss@nas.local:8443", "nas.local:8443"),
+        ("nas local", "nas local"),
+    ],
+)
+async def test_validate_connection_rejected_host_log_has_no_userinfo(
+    host: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A host aiotruenas 1.10.0 rejects is logged without ``user:pass@``.
+
+    The real client is used, so the rejection comes from aiotruenas itself.
+    """
+    flow = TrueNASConfigFlow()
+    config = {CONF_HOST: host, CONF_API_KEY: "key", CONF_VERIFY_SSL: True}
+    errors: dict[str, str] = {}
+    caplog.set_level(logging.DEBUG)
+    await flow._validate_connection(config, errors)
+    assert errors[CONF_HOST] == config_flow.ERR_INVALID_HOSTNAME
+    records = [r for r in caplog.records if r.name == config_flow.__name__]
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (
+            logging.ERROR,
+            f"TrueNAS host {logged!r} is not a usable hostname or IP address",
+        )
+    ]
+    assert "secret" not in caplog.text
+    assert "p@ss" not in caplog.text
+
+
 async def test_validate_connection_success_sets_no_errors() -> None:
     flow = TrueNASConfigFlow()
     config = {CONF_HOST: "nas.local", CONF_API_KEY: "key", CONF_VERIFY_SSL: True}
