@@ -36,6 +36,7 @@ from custom_components.truenas_ce.sensor import (
     TrueNASPoolResilverDetailsSensor,
     TrueNASPoolResilverProgressSensor,
     TrueNASPoolResilverRemainingTimeSensor,
+    TrueNASPoolScrubDetailsSensor,
     TrueNASPoolScrubProgressSensor,
     TrueNASPoolScrubRemainingTimeSensor,
     TrueNASPoolScrubStateSensor,
@@ -429,7 +430,11 @@ def test_aiotruenas_provides_the_pool_scrub_keys() -> None:
 def test_pool_scrub_state_sensor_reports_paused() -> None:
     sensor = _make_sensor(
         TrueNASPoolScrubStateSensor,
-        {"scrub_state": "SCANNING", "scrub_pause": "2026-10-25T21:00:00Z"},
+        {
+            "scan_function": "SCRUB",
+            "scrub_state": "SCANNING",
+            "scrub_pause": "2026-10-25T21:00:00Z",
+        },
         path="pool",
     )
     assert sensor.native_value == "PAUSED"
@@ -438,10 +443,71 @@ def test_pool_scrub_state_sensor_reports_paused() -> None:
 def test_pool_scrub_state_sensor_passes_truenas_state_through() -> None:
     sensor = _make_sensor(
         TrueNASPoolScrubStateSensor,
-        {"scrub_state": "SCANNING", "scrub_pause": None},
+        {"scan_function": "SCRUB", "scrub_state": "SCANNING", "scrub_pause": None},
         path="pool",
     )
     assert sensor.native_value == "SCANNING"
+
+
+@pytest.mark.parametrize("pause", [None, "2026-10-25T21:00:00Z"])
+@pytest.mark.parametrize("function", ["RESILVER", "unknown", None])
+def test_pool_scrub_state_sensor_ignores_other_scans(
+    function: str | None, pause: str | None
+) -> None:
+    """The pool's single scan record may hold a resilver, not a scrub.
+
+    A pause marker on that record must not turn it into a PAUSED scrub either.
+    """
+    sensor = _make_sensor(
+        TrueNASPoolScrubStateSensor,
+        {"scan_function": function, "scrub_state": "SCANNING", "scrub_pause": pause},
+        path="pool",
+    )
+    assert sensor.native_value is None
+
+
+@pytest.mark.parametrize("key", ["pool_scrub_start", "pool_scrub_end"])
+@pytest.mark.parametrize(
+    ("function", "reports"),
+    [("SCRUB", True), ("RESILVER", False), ("unknown", False), (None, False)],
+)
+def test_pool_scrub_time_sensors_report_only_a_scrub(
+    key: str, function: str | None, reports: bool
+) -> None:
+    """Scrub start/end must not show a resilver's timestamps."""
+    description = next(d for d in SENSOR_TYPES if d.key == key)
+    assert description.func == "TrueNASPoolScrubDetailsSensor"
+    moment = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+    sensor = _make_sensor(
+        TrueNASPoolScrubDetailsSensor,
+        {"scan_function": function, description.data_attribute: moment},
+        path="pool",
+        desc=description,
+    )
+    assert sensor.native_value == (moment if reports else None)
+
+
+async def test_sensor_dispatcher_covers_every_description_func() -> None:
+    """A ``func`` without a dispatcher entry raises ``KeyError`` in
+    ``entity.async_add_entities`` and aborts the whole sensor platform.
+    """
+    coordinator = make_coordinator()
+    config_entry = MagicMock()
+    add_entities = AsyncMock()
+    with (
+        patch.object(sensor_mod, "get_truenas_coordinator", return_value=coordinator),
+        patch.object(sensor_mod.ep, "async_get_current_platform"),
+        patch.object(sensor_mod, "entry_accepts_entities", return_value=False),
+        patch.object(sensor_mod, "async_dispatcher_connect"),
+        patch.object(sensor_mod, "async_add_entities", add_entities),
+    ):
+        await sensor_mod.async_setup_entry(MagicMock(), config_entry, MagicMock())
+
+    dispatcher = add_entities.await_args.args[2]
+    # App-stats sensors are built by the platform's own discovery, not through
+    # the dispatcher (entity.py skips it for that func).
+    funcs = {d.func for d in SENSOR_TYPES} - {"TrueNASAppStatsSensor"}
+    assert funcs <= set(dispatcher)
 
 
 def test_pool_scrub_progress_sensor_rounds_running_progress() -> None:
