@@ -1337,6 +1337,77 @@ async def test_reauth_flow_relearns_the_username_when_cleared(
     assert _api_init_kwargs[-1]["username"] is None
 
 
+# The frontend may leave a cleared optional field out of the submitted data
+# instead of sending "". A schema ``default`` would then silently refill the
+# old name, so the three tests below omit the key altogether.
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reauth_flow_forgets_the_username_when_the_field_is_omitted(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "old"}))
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key"}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert _api_init_kwargs[-1]["username"] is None
+    assert CONF_USERNAME not in entry.data
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reconfigure_flow_forgets_the_username_when_the_field_is_omitted(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "stale"}))
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: entry.data[CONF_HOST]}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert _api_init_kwargs[-1]["username"] is None
+    assert CONF_USERNAME not in entry.data
+
+
+async def test_user_flow_forgets_a_wrong_username_when_the_field_is_omitted(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with _mock_connection_failure(ERR_INVALID_KEY):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_USERNAME: "wrong"})
+        )
+    assert result["type"] is FlowResultType.FORM
+    # The failed attempt really carried the name the retry has to forget.
+    assert _api_init_kwargs[-1]["username"] == "wrong"
+
+    with (
+        patch(f"{_API_PATH}.connection_test", AsyncMock(return_value=(True, None))),
+        patch(f"{_API_PATH}.disconnect", AsyncMock()),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input()
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _api_init_kwargs[-1]["username"] is None
+    assert CONF_USERNAME not in result["data"]
+
+
 @pytest.mark.usefixtures("_mock_connection_ok")
 async def test_reauth_flow_drops_the_username_when_nothing_is_learned(
     hass: HomeAssistant,
