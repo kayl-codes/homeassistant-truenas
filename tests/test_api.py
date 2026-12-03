@@ -418,11 +418,15 @@ def test_init_passes_username_to_client() -> None:
     assert client_cls.call_args.kwargs["username"] == "admin"
 
 
-def test_init_treats_a_blank_username_as_unknown() -> None:
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [("", None), ("   ", None), (" admin ", "admin")],
+)
+def test_init_strips_the_username(stored: str, expected: str | None) -> None:
     """A blank stored name must not turn into a login with an empty username."""
     with patch.object(api_module, "TrueNASClient") as client_cls:
-        TrueNASAPI("nas.local", "key", username="")
-    assert client_cls.call_args.kwargs["username"] is None
+        TrueNASAPI("nas.local", "key", username=stored)
+    assert client_cls.call_args.kwargs["username"] == expected
 
 
 def test_username_property_returns_the_clients_username() -> None:

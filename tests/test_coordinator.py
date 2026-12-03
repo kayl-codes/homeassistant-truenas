@@ -1836,7 +1836,10 @@ async def test_async_ensure_connected_raises_auth_failed_on_invalid_key() -> Non
     coord.host = "truenas.local"
     with (
         patch.object(coordinator_module, "ERR_INVALID_KEY", "ERR_INVALID_KEY"),
-        pytest.raises(coordinator_module.ConfigEntryAuthFailed),
+        # A wrong username fails like a wrong key, so the message names both.
+        pytest.raises(
+            coordinator_module.ConfigEntryAuthFailed, match="API key or the username"
+        ),
     ):
         await coord._async_ensure_connected()
 
