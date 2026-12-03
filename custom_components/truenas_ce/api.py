@@ -422,6 +422,7 @@ class TrueNASAPI:
         api_key: str,
         verify_ssl: bool = True,
         scheme: str = "wss",
+        username: str | None = None,
     ) -> None:
         """Initialize the TrueNAS API.
 
@@ -440,6 +441,12 @@ class TrueNASAPI:
             Whether to verify the SSL certificate when using ``wss``.
         scheme:
             WebSocket scheme, either ``"ws"`` or ``"wss"`` (default).
+        username:
+            TrueNAS user that owns ``api_key``. With it the login uses
+            ``auth.login_ex``, which TrueNAS keeps supporting; without it
+            aiotruenas falls back to the ``auth.login_with_api_key`` method
+            (deprecated in TrueNAS 26, planned for removal in 27 or 28) and
+            learns the owner from the first login, see :attr:`username`.
         """
         scheme = scheme.lower()
         if scheme not in ("ws", "wss"):
@@ -458,6 +465,7 @@ class TrueNASAPI:
             verify_ssl=verify_ssl,
             use_tls=(scheme == "wss"),
             port=client_port,
+            username=(username or "").strip() or None,
         )
 
     # ---------------------------
@@ -836,3 +844,12 @@ class TrueNASAPI:
     def scheme(self) -> str:
         """Return the scheme used for the WebSocket."""
         return self._scheme
+
+    @property
+    def username(self) -> str | None:
+        """Return the owner of the API key: the given or the learned user name.
+
+        ``None`` while unknown, i.e. before a login without a ``username``
+        succeeded, or when ``auth.me`` did not report one.
+        """
+        return self._client.username

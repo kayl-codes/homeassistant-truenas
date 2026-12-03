@@ -36,7 +36,13 @@ from aiotruenas.exceptions import (
     TrueNASConnectionError,
     TrueNASMalformedResponseError,
 )
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_NAME, CONF_VERIFY_SSL
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_NAME,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
@@ -1849,9 +1855,153 @@ async def test_async_ensure_connected_raises_update_failed_on_other_error() -> N
 async def test_async_ensure_connected_succeeds() -> None:
     coord = _bare_coordinator()
     coord.api = MagicMock()
+    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=True)
     await coord._async_ensure_connected()  # must not raise
+
+
+def _coordinator_with_entry_data(data: dict[str, object]) -> TrueNASCoordinator:
+    """Bare coordinator whose entry holds ``data`` and whose hass can update it."""
+    coord = _bare_coordinator()
+    coord.api = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.data = data
+    coord.hass = MagicMock()
+    return coord
+
+
+def test_store_learned_username_saves_it_in_the_entry() -> None:
+    """An entry without a username keeps what the login learned (issue #242)."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.api.username = "Claude"
+
+    coord._store_learned_username()
+
+    coord.hass.config_entries.async_update_entry.assert_called_once_with(
+        coord.config_entry,
+        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "learned"),
+    [
+        pytest.param("Claude", "Claude", id="already stored"),
+        pytest.param("Claude", "other", id="stored name is not overwritten"),
+        pytest.param(None, None, id="nothing learned"),
+        pytest.param(None, "", id="empty name learned"),
+    ],
+)
+def test_store_learned_username_leaves_the_entry_alone(
+    stored: str | None, learned: str | None
+) -> None:
+    data = {CONF_HOST: "truenas.local"}
+    if stored:
+        data[CONF_USERNAME] = stored
+    coord = _coordinator_with_entry_data(data)
+    coord.api.username = learned
+
+    coord._store_learned_username()
+
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (CONF_HOST, "other.local"),
+        (CONF_API_KEY, "other-key"),
+        (CONF_VERIFY_SSL, False),
+        (CONF_USERNAME, "other"),
+    ],
+)
+def test_connection_fingerprint_changes_with_each_connection_setting(
+    key: str, value: object
+) -> None:
+    """A changed setting must not inherit the previous outage's log dedup."""
+    data = {
+        CONF_HOST: "truenas.local",
+        CONF_API_KEY: "test-api-key",
+        CONF_VERIFY_SSL: True,
+        CONF_USERNAME: "admin",
+    }
+    before = coordinator_module._connection_fingerprint(SimpleNamespace(data=data))
+    after = coordinator_module._connection_fingerprint(
+        SimpleNamespace(data={**data, key: value})
+    )
+
+    assert before != after
+
+
+def test_init_passes_the_stored_username_to_the_api() -> None:
+    """The stored owner reaches the API, so the login is auth.login_ex."""
+    entry = _config_entry_stub()
+    entry.options = {}
+    entry.data = {
+        **entry.data,
+        CONF_NAME: "TrueNAS",
+        CONF_VERIFY_SSL: True,
+        CONF_USERNAME: "admin",
+    }
+    with (
+        patch.object(
+            coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
+        ),
+        patch.object(coordinator_module, "TrueNASAPI") as api_cls,
+        patch.object(coordinator_module, "TrueNASState"),
+    ):
+        TrueNASCoordinator(SimpleNamespace(data={}), entry)
+
+    assert api_cls.call_args.kwargs["username"] == "admin"
+
+
+def test_store_learned_username_warns_when_the_login_learned_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed auth.me leaves the name unknown; warn about it, store nothing."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.api.username = None
+
+    with caplog.at_level("WARNING", logger=coordinator_module.__name__):
+        coord._store_learned_username()
+
+    assert "enter the username under Reconfigure" in caplog.text
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_async_ensure_connected_does_not_store_a_username_on_failure() -> None:
+    coord = _coordinator_with_entry_data(
+        {
+            CONF_HOST: "truenas.local",
+            CONF_API_KEY: "test-api-key",
+            CONF_VERIFY_SSL: True,
+        }
+    )
+    coord.api.username = "Claude"
+    coord.api.connected = MagicMock(return_value=False)
+    coord.api.connect = AsyncMock(return_value=False)
+    coord.api.error = "ERR_LOST_QUERY"
+
+    with pytest.raises(coordinator_module.UpdateFailed):
+        await coord._async_ensure_connected()
+
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_async_ensure_connected_stores_the_learned_username() -> None:
+    """A fresh login that learned the owner saves it, so the next one is login_ex."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.api.username = "Claude"
+    coord.api.connected = MagicMock(return_value=False)
+    coord.api.connect = AsyncMock(return_value=True)
+
+    await coord._async_ensure_connected()
+
+    coord.hass.config_entries.async_update_entry.assert_called_once_with(
+        coord.config_entry,
+        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+    )
 
 
 async def test_async_ensure_connected_logs_error_once_then_debug_then_recovers(
@@ -1962,6 +2112,7 @@ async def test_async_ensure_connected_recovers_via_reconnect_without_flapping(
     """
     coord = _bare_coordinator()
     coord.api = MagicMock()
+    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=False)
     coord.api.error = "ERR_LOST_QUERY"
@@ -2067,6 +2218,7 @@ async def test_note_expected_disconnect_recovers_on_first_attempt(
     """
     coord = _bare_coordinator()
     coord.api = MagicMock()
+    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=True)
     coord.host = "truenas.local"
@@ -2332,13 +2484,15 @@ async def test_init_seeds_connection_failing_from_hass_data() -> None:
         patch.object(
             coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
         ),
-        patch.object(coordinator_module, "TrueNASAPI"),
+        patch.object(coordinator_module, "TrueNASAPI") as api_cls,
         patch.object(coordinator_module, "TrueNASState"),
     ):
         coord = TrueNASCoordinator(hass, entry)
 
     assert coord._connection_failing is True
     assert coord._connection_failing_error == "ERR_LOST_QUERY"
+    # No username stored yet: the API logs in without one and learns it.
+    assert api_cls.call_args.kwargs["username"] is None
     # A fresh coordinator starts with an unknown version, not a fake (0, 0).
     assert coord._version is None
     assert coord._version_parse_warned is False

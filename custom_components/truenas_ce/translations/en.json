@@ -7,6 +7,7 @@
                     "name": "Name of the integration",
                     "host": "Host",
                     "api_key": "API key",
+                    "username": "Username",
                     "verify_ssl": "Verify SSL certificate",
                     "cronjob_skip_disabled": "Skip disabled cronjobs",
                     "data_unit": "Data size unit (GB or GiB)"
@@ -15,6 +16,7 @@
                     "name": "A friendly name to tell this TrueNAS instance apart from others, if you set up more than one.",
                     "host": "The hostname or IP address of your TrueNAS instance, without \"https://\", path or trailing slash.",
                     "api_key": "An API key generated in TrueNAS under Credentials > API Keys. Leave blank to keep a previously configured key when taking over an existing configuration.",
+                    "username": "The TrueNAS user the API key belongs to (listed next to the key under Credentials > API Keys). Leave blank to let the integration look it up; TrueNAS 27 and later may require it.",
                     "verify_ssl": "Verify the TrueNAS instance's SSL certificate. Disable only if you use a self-signed certificate you cannot otherwise validate.",
                     "cronjob_skip_disabled": "Exclude cron jobs that are disabled in TrueNAS from monitoring; no sensor entities are created for them.",
                     "data_unit": "Choose whether data sizes are displayed using decimal (GB) or binary (GiB) units."
@@ -25,6 +27,7 @@
                 "data": {
                     "host": "Host",
                     "api_key": "API key",
+                    "username": "Username",
                     "verify_ssl": "Verify SSL certificate",
                     "cronjob_skip_disabled": "Skip disabled cronjobs",
                     "data_unit": "Data size unit (GB or GiB)",
@@ -33,6 +36,7 @@
                 "data_description": {
                     "host": "The hostname or IP address of your TrueNAS instance, without \"https://\", path or trailing slash.",
                     "api_key": "An API key generated in TrueNAS under Credentials > API Keys. Leave blank to keep the current key unchanged.",
+                    "username": "The TrueNAS user the API key belongs to (listed next to the key under Credentials > API Keys). Leave blank to let the integration look it up; TrueNAS 27 and later may require it.",
                     "verify_ssl": "Verify the TrueNAS instance's SSL certificate. Disable only if you use a self-signed certificate you cannot otherwise validate.",
                     "cronjob_skip_disabled": "Exclude cron jobs that are disabled in TrueNAS from monitoring; no sensor entities are created for them.",
                     "data_unit": "Choose whether data sizes are displayed using decimal (GB) or binary (GiB) units.",
@@ -41,12 +45,14 @@
             },
             "reauth_confirm": {
                 "title": "Reauthenticate TrueNAS",
-                "description": "The API key for \"{name}\" is no longer valid. Enter a new API key to restore the connection.",
+                "description": "The login for \"{name}\" failed. Enter the API key and the username that owns it to restore the connection. Leave the username blank to let the integration look it up.",
                 "data": {
-                    "api_key": "API key"
+                    "api_key": "API key",
+                    "username": "Username"
                 },
                 "data_description": {
-                    "api_key": "The new API key generated in TrueNAS under Credentials > API Keys."
+                    "api_key": "The new API key generated in TrueNAS under Credentials > API Keys.",
+                    "username": "The TrueNAS user the API key belongs to (listed next to the key under Credentials > API Keys). Leave blank to let the integration look it up; TrueNAS 27 and later may require it."
                 }
             },
             "migrate": {
@@ -63,7 +69,7 @@
             }
         },
         "error": {
-            "invalid_key": "Login failed, invalid API key.",
+            "invalid_key": "Login failed. Check the API key and the username that owns it.",
             "api_key_required": "An API key is required for a new setup. Leave it blank only when taking over an existing configuration.",
             "proxy_intercepted": "Connection intercepted by a reverse proxy or SSO portal (e.g. Cloudflare Access). Point the integration at the TrueNAS host directly over your LAN/VPN, or exempt the WebSocket endpoint from the proxy's authentication.",
             "invalid_hostname": "Invalid host. Enter only the hostname or IP address — without \"https://\", path or trailing slash.",

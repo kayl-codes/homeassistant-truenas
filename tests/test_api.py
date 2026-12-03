@@ -399,7 +399,7 @@ def test_init_passes_bracketed_ipv6_port_to_client_separately() -> None:
     with patch.object(api_module, "TrueNASClient") as client_cls:
         TrueNASAPI("[::1]:8443", "key")
     client_cls.assert_called_once_with(
-        "[::1]", "key", verify_ssl=True, use_tls=True, port=8443
+        "[::1]", "key", verify_ssl=True, use_tls=True, port=8443, username=None
     )
 
 
@@ -407,8 +407,30 @@ def test_init_keeps_hostname_port_in_host_for_client() -> None:
     with patch.object(api_module, "TrueNASClient") as client_cls:
         TrueNASAPI("nas.local:8443", "key")
     client_cls.assert_called_once_with(
-        "nas.local:8443", "key", verify_ssl=True, use_tls=True, port=None
+        "nas.local:8443", "key", verify_ssl=True, use_tls=True, port=None, username=None
     )
+
+
+def test_init_passes_username_to_client() -> None:
+    """The key owner reaches aiotruenas, which then logs in via auth.login_ex."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("nas.local", "key", username="admin")
+    assert client_cls.call_args.kwargs["username"] == "admin"
+
+
+def test_init_treats_a_blank_username_as_unknown() -> None:
+    """A blank stored name must not turn into a login with an empty username."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("nas.local", "key", username="")
+    assert client_cls.call_args.kwargs["username"] is None
+
+
+def test_username_property_returns_the_clients_username() -> None:
+    """The name learned by the client's login is what the entry stores."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        client_cls.return_value.username = "learned"
+        api = TrueNASAPI("nas.local", "key")
+    assert api.username == "learned"
 
 
 def test_init_real_client_accepts_bracketed_ipv6_with_port() -> None:

@@ -25,6 +25,7 @@ from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
     CONF_NAME,
+    CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -96,6 +97,16 @@ _API_KEY_SELECTOR = selector.TextSelector(
 )
 
 
+def _username_field(current: str) -> vol.Optional:
+    """Return the optional username field, showing ``current`` as its value.
+
+    A suggested value, not a ``default``: with a default voluptuous refills a
+    field the user cleared (or the frontend left out), and clearing it is how
+    one asks to have the name looked up again (see ``_apply_username_input``).
+    """
+    return vol.Optional(CONF_USERNAME, description={"suggested_value": current})
+
+
 def _base_schema(truenas_config: Mapping[str, Any]) -> vol.Schema:
     """Generate base schema.
 
@@ -126,6 +137,7 @@ def _base_schema(truenas_config: Mapping[str, Any]) -> vol.Schema:
             CONF_HOST, default=truenas_config.get(CONF_HOST, DEFAULT_HOST)
         ): str,
         vol.Optional(CONF_API_KEY, default=""): _API_KEY_SELECTOR,
+        _username_field(truenas_config.get(CONF_USERNAME, "")): str,
         vol.Required(
             CONF_VERIFY_SSL,
             default=truenas_config.get(CONF_VERIFY_SSL, DEFAULT_SSL_VERIFY),
@@ -179,6 +191,7 @@ def _reconfigure_schema(truenas_config: Mapping[str, Any]) -> vol.Schema:
                 CONF_HOST, default=truenas_config.get(CONF_HOST, DEFAULT_HOST)
             ): str,
             vol.Optional(CONF_API_KEY): _API_KEY_SELECTOR,
+            _username_field(truenas_config.get(CONF_USERNAME, "")): str,
             vol.Required(
                 CONF_VERIFY_SSL,
                 default=truenas_config.get(CONF_VERIFY_SSL, DEFAULT_SSL_VERIFY),
@@ -305,6 +318,34 @@ def _pop_blank_api_key(user_input: dict[str, Any], keep_existing: bool) -> None:
     """
     if user_input.get(CONF_API_KEY, "") == "" and keep_existing:
         user_input.pop(CONF_API_KEY, None)
+
+
+def _apply_username_input(user_input: dict[str, Any], config: dict[str, Any]) -> None:
+    """Move the submitted ``CONF_USERNAME`` from ``user_input`` into ``config``.
+
+    Unlike the API key the username is not a secret, so the forms show the
+    current one. A blank (or missing) field means the user cleared it: the
+    name is dropped from ``config`` so the login learns it again from the API
+    key. That is the way back from a wrong name, which would otherwise be
+    kept in the in-progress config or the entry and fail every login.
+    """
+    username = user_input.pop(CONF_USERNAME, None)
+    if isinstance(username, str) and username.strip():
+        config[CONF_USERNAME] = username.strip()
+    else:
+        config.pop(CONF_USERNAME, None)
+
+
+def _sync_username(config: Mapping[str, Any], data: dict[str, Any]) -> None:
+    """Make ``data`` carry the username of ``config``, or none if it has none.
+
+    A plain merge of ``config`` over entry data would keep a username the user
+    cleared in the form and the login did not learn again.
+    """
+    if CONF_USERNAME in config:
+        data[CONF_USERNAME] = config[CONF_USERNAME]
+    else:
+        data.pop(CONF_USERNAME, None)
 
 
 # ---------------------------
@@ -761,6 +802,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
                 config[CONF_HOST],
                 config[CONF_API_KEY],
                 config[CONF_VERIFY_SSL],
+                username=config.get(CONF_USERNAME),
             )
         except ValueError:
             # sanitize_host already removes a scheme/path up front, so this
@@ -790,6 +832,10 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
                 system_id = await _async_get_system_id(api, config.get(CONF_HOST, ""))
                 if system_id:
                     config[CONF_SYSTEM_ID] = system_id
+                # Keep the key's owner a login without a username learned, so
+                # the entry logs in with auth.login_ex from its first start.
+                if not config.get(CONF_USERNAME) and api.username:
+                    config[CONF_USERNAME] = api.username
         finally:
             # Runs on both the success and the swallowed-exception path, so
             # an already-open WebSocket is never leaked either way.
@@ -852,6 +898,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
         if CONF_HOST in user_input:
             user_input[CONF_HOST] = sanitize_host(user_input[CONF_HOST])
         _pop_blank_api_key(user_input, bool(truenas_config.get(CONF_API_KEY)))
+        _apply_username_input(user_input, truenas_config)
         truenas_config |= user_input
 
         # The same device must not be configurable twice: abort when another
@@ -1225,7 +1272,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str],
     ) -> None:
         """Run connection test only when transport-relevant settings changed."""
-        _CONNECTION_KEYS = (CONF_HOST, CONF_API_KEY, CONF_VERIFY_SSL)
+        _CONNECTION_KEYS = (CONF_HOST, CONF_API_KEY, CONF_USERNAME, CONF_VERIFY_SSL)
         if any(truenas_config.get(k) != entry_data.get(k) for k in _CONNECTION_KEYS):
             await self._validate_connection(truenas_config, errors)
 
@@ -1241,23 +1288,31 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for a new API key and validate it before updating the entry."""
         reauth_entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
+        config = dict(reauth_entry.data)
 
         if user_input is not None:
-            config = dict(reauth_entry.data)
             config[CONF_API_KEY] = user_input[CONF_API_KEY]
+            _apply_username_input(user_input, config)
             await self._validate_connection(config, errors)
             if not errors:
-                data_updates = {CONF_API_KEY: user_input[CONF_API_KEY]}
-                if CONF_SYSTEM_ID in config:
-                    data_updates[CONF_SYSTEM_ID] = config[CONF_SYSTEM_ID]
-                return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data_updates=data_updates,
-                )
+                # Build on the entry's data as it is now: ``config`` was
+                # copied before the connection test, so writing it back as a
+                # whole would undo a change saved in the meantime.
+                data = dict(reauth_entry.data)
+                for key in (CONF_API_KEY, CONF_SYSTEM_ID):
+                    if key in config:
+                        data[key] = config[key]
+                _sync_username(config, data)
+                return self.async_update_reload_and_abort(reauth_entry, data=data)
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_API_KEY): _API_KEY_SELECTOR}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_API_KEY): _API_KEY_SELECTOR,
+                    _username_field(config.get(CONF_USERNAME, "")): str,
+                }
+            ),
             errors=errors,
             description_placeholders={
                 CONF_NAME: reauth_entry.data.get(CONF_NAME, DEFAULT_DEVICE_NAME)
@@ -1280,6 +1335,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
             if CONF_HOST in user_input:
                 user_input[CONF_HOST] = sanitize_host(user_input[CONF_HOST])
             _pop_blank_api_key(user_input, keep_existing=True)
+            _apply_username_input(user_input, truenas_config)
             if CONF_DATASET_PASSPHRASES in user_input:
                 self._apply_passphrase_input(
                     user_input,
@@ -1297,10 +1353,12 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
             if not errors:
+                data = {**reconfigure_entry.data, **truenas_config}
+                _sync_username(truenas_config, data)
                 return self.async_update_reload_and_abort(
                     reconfigure_entry,
                     title=reconfigure_entry.data[CONF_NAME],
-                    data_updates=truenas_config,
+                    data=data,
                 )
 
         return self.async_show_form(
