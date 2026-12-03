@@ -1929,17 +1929,17 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
     assert api_cls.call_args.kwargs["username"] == "admin"
 
 
-def test_store_learned_username_logs_when_the_login_learned_nothing(
+def test_store_learned_username_warns_when_the_login_learned_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A failed auth.me leaves the name unknown; say so at DEBUG, store nothing."""
+    """A failed auth.me leaves the name unknown; warn about it, store nothing."""
     coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
     coord.api.username = None
 
-    with caplog.at_level("DEBUG", logger=coordinator_module.__name__):
+    with caplog.at_level("WARNING", logger=coordinator_module.__name__):
         coord._store_learned_username()
 
-    assert "did not learn the API key owner" in caplog.text
+    assert "enter the username under Reconfigure" in caplog.text
     coord.hass.config_entries.async_update_entry.assert_not_called()
 
 

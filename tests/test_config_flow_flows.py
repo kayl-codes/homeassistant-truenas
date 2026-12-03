@@ -1508,7 +1508,10 @@ async def test_reconfigure_flow_updates_host(hass: HomeAssistant) -> None:
     ],
 )
 async def test_reconfigure_flow_clears_the_username_when_blank(
-    hass: HomeAssistant, learned: str | None, expected: str | None
+    hass: HomeAssistant,
+    _api_init_kwargs: list[dict[str, object]],
+    learned: str | None,
+    expected: str | None,
 ) -> None:
     """A cleared field forgets the stored name and has the login learn it again."""
     entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "stale"}))
@@ -1534,6 +1537,8 @@ async def test_reconfigure_flow_clears_the_username_when_blank(
         )
     assert result["reason"] == "reconfigure_successful"
     assert entry.data.get(CONF_USERNAME) == expected
+    # The stale name must not reach the login, or nothing would be looked up.
+    assert _api_init_kwargs[-1]["username"] is None
     test_connection.assert_awaited_once()
 
 

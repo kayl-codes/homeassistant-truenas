@@ -985,9 +985,11 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         username = self.api.username
         if not username:
-            _LOGGER.debug(
-                "TrueNAS %s: the login did not learn the API key owner, will "
-                "try again after the next reconnect",
+            _LOGGER.warning(
+                "TrueNAS %s: could not look up the user that owns the API key, "
+                "so the login still uses a method TrueNAS is removing; enter "
+                "the username under Reconfigure (the lookup is also retried "
+                "after the next reconnect)",
                 self.host,
             )
             return
