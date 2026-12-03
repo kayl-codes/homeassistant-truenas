@@ -492,9 +492,18 @@ def _probe_candidates(host: str, port: int | None) -> list[str]:
     (443) is not forced onto the advertised plain-HTTP port. A genuinely
     non-default port is appended as a fallback, so an instance behind a
     custom port or reverse proxy is no longer misread as "not TrueNAS".
-    ``aiotruenas`` builds its URL from the host verbatim, so ``host:port`` is
-    a valid host string here (see ``helper.sanitize_host``).
+    ``host:port`` is a valid host string for ``TrueNASAPI`` (see
+    ``helper.sanitize_host``): a hostname or IPv4 address with a port reaches
+    ``aiotruenas`` verbatim, while a bracketed IPv6 address with a port
+    (``[fe80::1]:8443``) is split into the client's host and ``port=``
+    arguments, because aiotruenas 1.10.0 refuses that form as a host (see
+    ``api._split_ipv6_port``).
+
+    ``host`` is normalised here as well (idempotent): a bare IPv6 address
+    must be bracketed *before* the port is appended, or ``fe80::1`` plus 8443
+    would read as the different address ``fe80::1:8443``.
     """
+    host = sanitize_host(host)
     if port is None or port in _DEFAULT_WS_PORTS:
         return [host]
     return [host, f"{host}:{port}"]
@@ -517,7 +526,20 @@ async def _async_probe_candidate(host: str) -> bool:
     surfaces as a *failed* connect with ``api.error == ERR_INVALID_KEY``; a
     successful connect with the bogus key is not a TrueNAS answer either.
     """
-    api = TrueNASAPI(host, "-", verify_ssl=False, scheme="wss")
+    try:
+        api = TrueNASAPI(host, "-", verify_ssl=False, scheme="wss")
+    except ValueError as err:
+        # aiotruenas rejects some host strings (e.g. one with "@" or a space)
+        # before any connection is made; such a candidate cannot be TrueNAS, and
+        # one bad candidate must not abort discovery for the remaining ones.
+        # The candidate comes from an mDNS announcement, so it carries no
+        # credentials; aiotruenas leaves the host out of its message anyway.
+        _LOGGER.debug(
+            "TrueNAS probe candidate %r is not a usable host: %s",
+            host,
+            scrub_exception(err),
+        )
+        return False
     try:
         if await _async_try_connect(api, host, "probe is not reachable"):
             return False
@@ -583,6 +605,19 @@ def _host_without_port(host: str) -> str:
         return host[1:].partition("]")[0]
     name, sep, port = host.rpartition(":")
     return (name if sep and port.isdigit() else host).rstrip(".")
+
+
+# ---------------------------
+#   _host_for_log
+# ---------------------------
+def _host_for_log(host: object) -> str:
+    """Return ``host`` without URL userinfo (``user:pass@``) for a log line.
+
+    ``sanitize_host`` keeps userinfo, and aiotruenas 1.10.0 now rejects such a
+    host in its constructor, so the rejected value is exactly what gets logged.
+    Unlike ``_host_without_port`` this keeps the port.
+    """
+    return str(host).rpartition("@")[2]
 
 
 # ---------------------------
@@ -735,7 +770,7 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
             errors[CONF_HOST] = ERR_INVALID_HOSTNAME
             _LOGGER.error(
                 "TrueNAS host %r is not a usable hostname or IP address",
-                config.get(CONF_HOST),
+                _host_for_log(config.get(CONF_HOST)),
             )
             return
 

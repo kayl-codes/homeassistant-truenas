@@ -172,6 +172,9 @@
         }
     },
     "exceptions": {
+        "invalid_host": {
+            "message": "Nastavený hostiteľ TrueNAS nie je použiteľný názov hostiteľa ani IP adresa. Otvorte ponuku integrácie, vyberte Rekonfigurovať a zadajte názov hostiteľa alebo IP adresu bez schémy a cesty."
+        },
         "unsupported_action": {
             "message": "Akcia {action} nie je touto entitou TrueNAS podporovaná ({entity_id})"
         },

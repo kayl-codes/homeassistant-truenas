@@ -172,6 +172,9 @@
         }
     },
     "exceptions": {
+        "invalid_host": {
+            "message": "The configured TrueNAS host is not a usable hostname or IP address. Open the integration's menu, choose Reconfigure and enter a hostname or IP address without a scheme or path."
+        },
         "unsupported_action": {
             "message": "The {action} action is not supported by this TrueNAS entity ({entity_id})"
         },

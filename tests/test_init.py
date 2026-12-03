@@ -15,7 +15,11 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import CONF_NAME, UnitOfInformation
-from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    ServiceValidationError,
+)
 from homeassistant.helpers import entity_registry as er
 
 import custom_components.truenas_ce as init_module
@@ -1723,6 +1727,27 @@ async def test_async_setup_entry_first_refresh_failure_survives_close_error() ->
         await async_setup_entry(hass, entry)
 
     coordinator.api.close.assert_awaited_once()
+    assert not hasattr(entry, "runtime_data")
+
+
+async def test_async_setup_entry_unusable_host_error_passes_through() -> None:
+    """The coordinator's ConfigEntryError for a rejected host reaches Home Assistant.
+
+    The coordinator is built before the first-refresh ``try``, so no connection
+    exists to close; the error must neither be swallowed nor turned into a
+    retryable ConfigEntryNotReady, and no ``runtime_data`` may be set.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+    error = ConfigEntryError(translation_domain="truenas_ce", translation_key="x")
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", side_effect=error),
+        pytest.raises(ConfigEntryError) as excinfo,
+    ):
+        await async_setup_entry(hass, entry)
+
+    assert excinfo.value is error
     assert not hasattr(entry, "runtime_data")
 
 

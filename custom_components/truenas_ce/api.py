@@ -382,6 +382,18 @@ def _log_call_error(host: str, context: str, exc: TrueNASCallError) -> None:
     )
 
 
+# A bracketed IPv6 literal followed by a port ("[fe80::1]:8443"): the only
+# host:port form aiotruenas (1.10.0+) refuses, because it wants the port in its
+# own argument. "nas.local:8443" and "192.168.1.10:8443" still pass verbatim.
+_BRACKETED_IPV6_PORT_RE = re.compile(r"(\[[^\]]+\]):(\d+)")
+
+
+def _split_ipv6_port(host: str) -> tuple[str, int | None]:
+    """Split ``[ipv6]:port`` into ``("[ipv6]", port)``; leave any other host alone."""
+    match = _BRACKETED_IPV6_PORT_RE.fullmatch(host)
+    return (host, None) if match is None else (match.group(1), int(match.group(2)))
+
+
 # ---------------------------
 #   TrueNASAPI
 # ---------------------------
@@ -439,11 +451,13 @@ class TrueNASAPI:
         self._scheme = scheme
         self._error_key = weakref.ref(self)
         self._closed = False
+        client_host, client_port = _split_ipv6_port(host)
         self._client = TrueNASClient(
-            host,
+            client_host,
             api_key,
             verify_ssl=verify_ssl,
             use_tls=(scheme == "wss"),
+            port=client_port,
         )
 
     # ---------------------------
