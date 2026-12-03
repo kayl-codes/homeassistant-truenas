@@ -16,7 +16,7 @@
         "aiotruenas>=1.10.0",
         "websockets>=15.0.1"
     ],
-    "version": "2.13.2",
+    "version": "2.14.0-rc1",
     "zeroconf": [
         "_http._tcp.local."
     ]
