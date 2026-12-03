@@ -15,6 +15,16 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 ## [Unreleased]
 
 ### Added
+- **Username field and a login that TrueNAS keeps supporting.** TrueNAS deprecates
+  `auth.login_with_api_key` and plans to remove it in 27 or 28. Its replacement,
+  `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and
+  reauthentication forms get an optional **Username** field. Existing entries need no action:
+  on their next login the integration looks the owner up, stores it and logs in with
+  `auth.login_ex`; if the lookup fails, a warning asks you to enter the name under
+  *Reconfigure*. Clearing the field looks it up again. A wrong name fails the login like a wrong
+  key, and the login error texts now name both. The username is redacted in diagnostics.
+  Checked against TrueNAS 25.10.8; not yet verified against a real TrueNAS without the old login
+  method, or with an Active Directory or LDAP user. (#242, #248)
 - **Resilvering sensors and scan time remaining.** Each pool gets five read-only diagnostic
   sensors for a resilver (**Resilvering started**, **Resilvering finished**, **Resilvering
   state**, **Resilvering progress** and **Resilvering time remaining**) and a **Scrub time
@@ -32,6 +42,9 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 - On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
   TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
   Assistant versions keep the previous behaviour. (#244)
+- **aiotruenas 1.10.0 or later is required.** According to its release notes, the library also
+  keeps the API key out of the websockets DEBUG log and no longer raises on TrueNAS 25.04, where
+  the directory-service method does not exist. (#247)
 
 ### Fixed
 - **The scrub sensors showed a resilver's values.** TrueNAS keeps a single scan record per
@@ -42,6 +55,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   and its health binary sensor) are left out for the same time, so check automations that read
   them. This also means the last scrub's start and end time are not shown after a resilver
   until the next scrub. Not yet verified against a real resilver. (#246)
+- **Hosts that aiotruenas 1.10.0 rejects are handled.** A stored host the library no longer
+  accepts (for example one with a `user@` part or a space) ends setup with a message that points
+  to *Reconfigure* instead of an unexpected error. A bracketed IPv6 address with a port, such as
+  `[fe80::1]:8443`, keeps working, a rejected candidate no longer aborts discovery, and the log
+  line for a rejected host leaves out any `user:password@` part. (#247)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 

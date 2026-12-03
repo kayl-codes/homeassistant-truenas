@@ -57,7 +57,7 @@ User-facing actions (start/stop/restart VMs, containers and apps, service contro
 
 ### Config flow
 
-[config_flow.py](custom_components/truenas_ce/config_flow.py) collects host (bare hostname/IP, no scheme/path — enforced by `TrueNASAPI`), API key, SSL verification, and a `data_unit` option (`GB` vs `GiB`). The GB/GiB preference auto-migrates existing `DATA_SIZE` sensor units on setup (see `async_setup_entry` in [\_\_init\_\_.py](custom_components/truenas_ce/__init__.py)). It also hosts an **options flow** (`async_get_options_flow`, *Settings → TrueNAS → Configure*, applied via reload): poll interval, the data unit, behaviour toggles (skip disabled cronjobs / hide RX/TX of down NICs) and the **monitored-groups** multi-select — disabling a group skips its API query and removes its entities + now-empty device.
+[config_flow.py](custom_components/truenas_ce/config_flow.py) collects host (bare hostname/IP, no scheme/path — enforced by `TrueNASAPI`), API key, an optional username (the user that owns the key, needed for `auth.login_ex`; left blank, it is learned from the login and stored in the entry, by the flow or by the coordinator for existing entries), SSL verification, and a `data_unit` option (`GB` vs `GiB`). The GB/GiB preference auto-migrates existing `DATA_SIZE` sensor units on setup (see `async_setup_entry` in [\_\_init\_\_.py](custom_components/truenas_ce/__init__.py)). It also hosts an **options flow** (`async_get_options_flow`, *Settings → TrueNAS → Configure*, applied via reload): poll interval, the data unit, behaviour toggles (skip disabled cronjobs / hide RX/TX of down NICs) and the **monitored-groups** multi-select — disabling a group skips its API query and removes its entities + now-empty device.
 
 ## Development Workflow
 
