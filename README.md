@@ -563,7 +563,7 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
 To completely remove the integration from Home Assistant:
 
 1. Go to **Settings → Devices & Services → TrueNAS**, open the entry menu (⋮) and select **Delete**. This removes the config entry together with all its devices and entities (including any stored dataset passphrases).
-2. To also remove the code, open the **Marketplace** (**HACS** on Home Assistant 2026.10 and older), search for **TrueNAS Community Edition**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
+2. To also remove the code, open the **Marketplace** (**HACS** on Home Assistant 2026.10 and older), search for **TrueNAS CE**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
 3. Optionally revoke the API key that was created for the integration in the TrueNAS UI (**Credentials → Users → API Keys**), since it is no longer needed.
 
 Long-term statistics recorded for the sensors are kept by Home Assistant's recorder and expire with your regular recorder purge settings; no manual cleanup is required.
