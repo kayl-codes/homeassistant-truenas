@@ -1393,6 +1393,8 @@ async def test_user_flow_forgets_a_wrong_username_when_the_field_is_omitted(
             result["flow_id"], _user_input(**{CONF_USERNAME: "wrong"})
         )
     assert result["type"] is FlowResultType.FORM
+    # The failed attempt really carried the name the retry has to forget.
+    assert _api_init_kwargs[-1]["username"] == "wrong"
 
     with (
         patch(f"{_API_PATH}.connection_test", AsyncMock(return_value=(True, None))),
