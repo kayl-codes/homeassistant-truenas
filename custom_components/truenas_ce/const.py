@@ -92,6 +92,7 @@ TO_REDACT = {
     "encryption_salt",
     "host",
     "api_key",
+    "username",
     "serial",
     "system_serial",
     "ip4_addr",

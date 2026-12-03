@@ -28,7 +28,7 @@ from aiotruenas.exceptions import (
     TrueNASAuthenticationError,
     TrueNASConnectionRefusedError,
 )
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 
 from custom_components.truenas_ce import api as api_module
 from custom_components.truenas_ce import config_flow, const
@@ -55,6 +55,27 @@ from custom_components.truenas_ce.const import (
 # ---------------------------
 #   _base_schema
 # ---------------------------
+@pytest.mark.parametrize(
+    ("submitted", "stored", "expected"),
+    [
+        pytest.param({CONF_USERNAME: " a "}, {}, "a", id="stripped"),
+        pytest.param({CONF_USERNAME: "b"}, {CONF_USERNAME: "a"}, "b", id="replaces"),
+        pytest.param({CONF_USERNAME: ""}, {CONF_USERNAME: "a"}, None, id="blank"),
+        pytest.param({CONF_USERNAME: "   "}, {CONF_USERNAME: "a"}, None, id="spaces"),
+        pytest.param({CONF_USERNAME: None}, {CONF_USERNAME: "a"}, None, id="none"),
+        pytest.param({}, {CONF_USERNAME: "a"}, None, id="missing"),
+    ],
+)
+def test_apply_username_input(
+    submitted: dict[str, object], stored: dict[str, object], expected: str | None
+) -> None:
+    """A blank or missing username forgets the stored one; the input is consumed."""
+    config = dict(stored)
+    config_flow._apply_username_input(submitted, config)
+    assert config.get(CONF_USERNAME) == expected
+    assert CONF_USERNAME not in submitted
+
+
 def test_base_schema_api_key_is_optional_not_required() -> None:
     """Regression guard for #158: a ``vol.Required`` API key field blocks
     blank submission client-side regardless of its default, which made the
@@ -611,8 +632,8 @@ async def test_probe_is_truenas_tries_ipv6_port_candidate_with_real_client() -> 
     # The bare host is probed first, then the fallback "[::1]:8443", which
     # reaches the client as host "[::1]" with port=8443.
     assert client_cls.call_args_list == [
-        call("[::1]", "-", verify_ssl=False, use_tls=True, port=None),
-        call("[::1]", "-", verify_ssl=False, use_tls=True, port=8443),
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=None, username=None),
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=8443, username=None),
     ]
     assert connect.await_count == 2
 

@@ -19,17 +19,24 @@ import ipaddress
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_NAME, CONF_VERIFY_SSL
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_NAME,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.truenas_ce import config_flow
+from custom_components.truenas_ce.api import TrueNASAPI
 from custom_components.truenas_ce.const import (
     CONF_BEHAVIORS,
     CONF_CRONJOB_SKIP_DISABLED,
@@ -98,6 +105,35 @@ def _mock_resolve_host() -> Iterator[AsyncMock]:
         AsyncMock(return_value=set()),
     ) as mock_resolve:
         yield mock_resolve
+
+
+@pytest.fixture
+def _api_init_kwargs() -> Iterator[list[dict[str, object]]]:
+    """Record the keyword arguments each TrueNASAPI is built with."""
+    seen: list[dict[str, object]] = []
+    real_init = TrueNASAPI.__init__
+
+    def spy(self: TrueNASAPI, *args: object, **kwargs: object) -> None:
+        seen.append(kwargs)
+        real_init(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch.object(TrueNASAPI, "__init__", spy):
+        yield seen
+
+
+def _suggested_username(result: dict[str, object]) -> object:
+    """Return the value a form shows in its username field."""
+    for key in result["data_schema"].schema:  # type: ignore[attr-defined]
+        if key == CONF_USERNAME:
+            return key.description["suggested_value"]
+    raise AssertionError("the form has no username field")
+
+
+@contextmanager
+def _learned_username(name: str | None) -> Iterator[None]:
+    """Make every TrueNASAPI report ``name`` as the owner its login learned."""
+    with patch(f"{_API_PATH}.username", new_callable=PropertyMock, return_value=name):
+        yield
 
 
 @pytest.fixture
@@ -1203,6 +1239,241 @@ async def test_reauth_flow_shows_error_on_failed_connection(
 
 
 # ---------------------------
+#   username (auth.login_ex, issue #242)
+# ---------------------------
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_user_flow_stores_the_username_the_login_learned(
+    hass: HomeAssistant,
+) -> None:
+    """A blank username is looked up from the key and stored in the entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with _learned_username("Claude"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_USERNAME: ""})
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_USERNAME] == "Claude"
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_user_flow_passes_a_typed_username_to_the_api(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input(**{CONF_USERNAME: "  admin  "})
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_USERNAME] == "admin"
+    assert _api_init_kwargs[-1]["username"] == "admin"
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_user_flow_without_any_username_stores_none(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    """Nothing typed and nothing learned: no empty name is saved."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input(**{CONF_USERNAME: ""})
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_USERNAME not in result["data"]
+    assert _api_init_kwargs[-1]["username"] is None
+
+
+async def test_user_flow_forgets_a_wrong_username_once_cleared(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    """After a failed login with a typed name, clearing it falls back to learning."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with _mock_connection_failure(ERR_INVALID_KEY):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_USERNAME: "wrong"})
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert _suggested_username(result) == "wrong"
+
+    with (
+        patch(f"{_API_PATH}.connection_test", AsyncMock(return_value=(True, None))),
+        patch(f"{_API_PATH}.disconnect", AsyncMock()),
+        _learned_username("Claude"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_USERNAME: ""})
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_USERNAME] == "Claude"
+    assert _api_init_kwargs[-1]["username"] is None
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reauth_flow_relearns_the_username_when_cleared(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    """A new key owned by someone else: clear the old name and let it be learned."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "old"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    with _learned_username("Claude"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key", CONF_USERNAME: ""}
+        )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_USERNAME] == "Claude"
+    assert _api_init_kwargs[-1]["username"] is None
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reauth_flow_drops_the_username_when_nothing_is_learned(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "old"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key", CONF_USERNAME: ""}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert CONF_USERNAME not in entry.data
+    assert entry.data[CONF_API_KEY] == "new-key"
+
+
+async def test_reauth_flow_keeps_the_entry_when_the_login_fails(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "old"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    with _mock_connection_failure(ERR_INVALID_KEY):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "bad-key", CONF_USERNAME: "typo"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_HOST: ERR_INVALID_KEY}
+    assert _suggested_username(result) == "typo"
+    assert entry.data[CONF_API_KEY] == "test-key"
+    assert entry.data[CONF_USERNAME] == "old"
+
+
+async def test_reauth_flow_keeps_data_saved_during_the_connection_test(
+    hass: HomeAssistant,
+) -> None:
+    """Reauth must not write back the entry data it read before the test."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input())
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    async def save_meanwhile() -> tuple[bool, None]:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "saved_meanwhile": "yes"}
+        )
+        return True, None
+
+    with (
+        patch(f"{_API_PATH}.connection_test", AsyncMock(side_effect=save_meanwhile)),
+        patch(f"{_API_PATH}.disconnect", AsyncMock()),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key"}
+        )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["saved_meanwhile"] == "yes"
+    assert entry.data[CONF_API_KEY] == "new-key"
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_forms_show_the_stored_username(hass: HomeAssistant) -> None:
+    """The reconfigure form suggests the stored name; a new setup shows none."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert _suggested_username(result) == ""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "admin"}))
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    assert _suggested_username(result) == "admin"
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reauth_flow_prefills_and_updates_the_username(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    """Reauth shows the stored name and saves the one the user corrects it to."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "old"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    assert _suggested_username(result) == "old"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key", CONF_USERNAME: "new"}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_USERNAME] == "new"
+    assert _api_init_kwargs[-1]["username"] == "new"
+
+
+@pytest.mark.usefixtures("_mock_connection_ok")
+async def test_reauth_flow_stores_the_username_the_login_learned(
+    hass: HomeAssistant,
+) -> None:
+    """An entry without a username gets the one the new key's login reports."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input())
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    with _learned_username("Claude"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key", CONF_USERNAME: ""}
+        )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_USERNAME] == "Claude"
+
+
+# ---------------------------
 #   reconfigure step
 # ---------------------------
 @pytest.mark.usefixtures("_mock_connection_ok")
@@ -1227,6 +1498,95 @@ async def test_reconfigure_flow_updates_host(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == "new-host.example.com"
+
+
+@pytest.mark.parametrize(
+    ("learned", "expected"),
+    [
+        pytest.param("Claude", "Claude", id="relearned"),
+        pytest.param(None, None, id="dropped when nothing is learned"),
+    ],
+)
+async def test_reconfigure_flow_clears_the_username_when_blank(
+    hass: HomeAssistant, learned: str | None, expected: str | None
+) -> None:
+    """A cleared field forgets the stored name and has the login learn it again."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "stale"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    with (
+        patch(
+            f"{_API_PATH}.connection_test", AsyncMock(return_value=(True, None))
+        ) as test_connection,
+        patch(f"{_API_PATH}.disconnect", AsyncMock()),
+        _learned_username(learned),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: entry.data[CONF_HOST], CONF_USERNAME: ""},
+        )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data.get(CONF_USERNAME) == expected
+    test_connection.assert_awaited_once()
+
+
+async def test_reconfigure_flow_checks_the_connection_for_a_new_username(
+    hass: HomeAssistant, _api_init_kwargs: list[dict[str, object]]
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "admin"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    with (
+        patch(
+            f"{_API_PATH}.connection_test", AsyncMock(return_value=(True, None))
+        ) as test_connection,
+        patch(f"{_API_PATH}.disconnect", AsyncMock()),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: entry.data[CONF_HOST], CONF_USERNAME: "other"},
+        )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_USERNAME] == "other"
+    assert _api_init_kwargs[-1]["username"] == "other"
+    test_connection.assert_awaited_once()
+
+
+async def test_reconfigure_flow_keeps_the_entry_when_a_new_username_fails(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(**{CONF_USERNAME: "admin"}))
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    with _mock_connection_failure(ERR_INVALID_KEY):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: entry.data[CONF_HOST], CONF_USERNAME: "wrong"},
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_HOST: ERR_INVALID_KEY}
+    assert entry.data[CONF_USERNAME] == "admin"
 
 
 async def test_reconfigure_flow_rejects_unknown_dataset_passphrase(

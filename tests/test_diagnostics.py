@@ -17,6 +17,7 @@ from custom_components.truenas_ce.diagnostics import async_get_config_entry_diag
 async def test_diagnostics_redacts_sensitive_fields_and_includes_data() -> None:
     coordinator = make_coordinator(data={"system_info": {"version": "25.10.4"}})
     coordinator.config_entry.data["password"] = "s3cr3t"
+    coordinator.config_entry.data["username"] = "HomeAssistant"
     coordinator.config_entry.options = {"host": "truenas.local"}
     entry = SimpleNamespace(
         data=coordinator.config_entry.data,
@@ -27,6 +28,7 @@ async def test_diagnostics_redacts_sensitive_fields_and_includes_data() -> None:
     result = await async_get_config_entry_diagnostics(SimpleNamespace(), entry)
 
     assert result["entry"]["data"]["password"] == "**REDACTED**"
+    assert result["entry"]["data"]["username"] == "**REDACTED**"
     assert result["entry"]["options"]["host"] == "**REDACTED**"
     assert result["data"]["system_info"]["version"] == "25.10.4"
 

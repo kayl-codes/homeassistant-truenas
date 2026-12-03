@@ -7,6 +7,7 @@
                     "name": "Nome da integração",
                     "host": "Host",
                     "api_key": "Chave API",
+                    "username": "Nome de usuário",
                     "verify_ssl": "Verificar certificado SSL",
                     "cronjob_skip_disabled": "Ignorar cronjobs desativados na execução manual",
                     "data_unit": "Unidade de tamanho de dados (GB ou GiB)"
@@ -15,6 +16,7 @@
                     "name": "Um nome amigável para diferenciar esta instância do TrueNAS de outras, caso você configure mais de uma.",
                     "host": "O nome do host ou endereço IP da sua instância TrueNAS, sem \"https://\", caminho ou barra final.",
                     "api_key": "Uma chave API gerada no TrueNAS em Credentials > API Keys.",
+                    "username": "O usuário do TrueNAS ao qual a chave de API pertence (listado ao lado da chave em Credentials > API Keys). Deixe em branco para a integração descobri-lo; o TrueNAS 27 e posteriores podem exigi-lo.",
                     "verify_ssl": "Verificar o certificado SSL da instância TrueNAS. Desative apenas se você usar um certificado autoassinado que não pode ser validado de outra forma.",
                     "cronjob_skip_disabled": "Ignorar cronjobs desativados no TrueNAS ao executar a ação manual.",
                     "data_unit": "Escolha se os tamanhos de dados são exibidos em unidades decimais (GB) ou binárias (GiB)."
@@ -25,6 +27,7 @@
                 "data": {
                     "host": "Host",
                     "api_key": "Chave API",
+                    "username": "Nome de usuário",
                     "verify_ssl": "Verificar certificado SSL",
                     "cronjob_skip_disabled": "Ignorar cronjobs desativados na execução manual",
                     "data_unit": "Unidade de tamanho de dados (GB ou GiB)",
@@ -33,6 +36,7 @@
                 "data_description": {
                     "host": "O nome do host ou endereço IP da sua instância TrueNAS, sem \"https://\", caminho ou barra final.",
                     "api_key": "Uma chave API gerada no TrueNAS em Credentials > API Keys.",
+                    "username": "O usuário do TrueNAS ao qual a chave de API pertence (listado ao lado da chave em Credentials > API Keys). Deixe em branco para a integração descobri-lo; o TrueNAS 27 e posteriores podem exigi-lo.",
                     "verify_ssl": "Verificar o certificado SSL da instância TrueNAS. Desative apenas se você usar um certificado autoassinado que não pode ser validado de outra forma.",
                     "cronjob_skip_disabled": "Ignorar cronjobs desativados no TrueNAS ao executar a ação manual.",
                     "data_unit": "Escolha se os tamanhos de dados são exibidos em unidades decimais (GB) ou binárias (GiB).",
@@ -43,10 +47,12 @@
                 "title": "Reautenticar TrueNAS",
                 "description": "A chave API de \"{name}\" não é mais válida. Insira uma nova chave API para restaurar a conexão.",
                 "data": {
-                    "api_key": "Chave API"
+                    "api_key": "Chave API",
+                    "username": "Nome de usuário"
                 },
                 "data_description": {
-                    "api_key": "A nova chave API gerada no TrueNAS em Credentials > API Keys."
+                    "api_key": "A nova chave API gerada no TrueNAS em Credentials > API Keys.",
+                    "username": "O usuário do TrueNAS ao qual a chave de API pertence (listado ao lado da chave em Credentials > API Keys). Deixe em branco para a integração descobri-lo; o TrueNAS 27 e posteriores podem exigi-lo."
                 }
             },
             "migrate": {
