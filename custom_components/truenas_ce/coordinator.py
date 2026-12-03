@@ -143,11 +143,13 @@ def _connection_fingerprint(config_entry: ConfigEntry) -> str:
     is actually established, so a reconfigure that flips it while the host
     stays unreachable should also get a fresh ERROR diagnostic rather than
     silently inheriting the previous setting's dedup state (caught by
-    Sourcery on PR #153).
+    Sourcery on PR #153). CONF_USERNAME is included for the same reason: it
+    selects the login method and can be changed on its own.
     """
     raw = (
         f"{config_entry.data[CONF_HOST]}|{config_entry.data[CONF_API_KEY]}"
         f"|{config_entry.data[CONF_VERIFY_SSL]}"
+        f"|{config_entry.data.get(CONF_USERNAME, '')}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()
 

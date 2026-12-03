@@ -45,7 +45,7 @@
             },
             "reauth_confirm": {
                 "title": "TrueNAS erneut authentifizieren",
-                "description": "Der API-Schlüssel für \"{name}\" ist nicht mehr gültig. Gib einen neuen API-Schlüssel ein, um die Verbindung wiederherzustellen.",
+                "description": "Die Anmeldung für \"{name}\" ist fehlgeschlagen. Gib den API-Schlüssel und den Benutzernamen ein, dem er gehört, um die Verbindung wiederherzustellen. Lass den Benutzernamen leer, damit die Integration ihn selbst ermittelt.",
                 "data": {
                     "api_key": "API-Schlüssel",
                     "username": "Benutzername"
@@ -69,7 +69,7 @@
             }
         },
         "error": {
-            "invalid_key": "Anmeldung fehlgeschlagen, ungültiger API-Schlüssel.",
+            "invalid_key": "Anmeldung fehlgeschlagen. Prüfe den API-Schlüssel und den Benutzernamen, dem er gehört.",
             "api_key_required": "Für eine Neueinrichtung ist ein API-Schlüssel erforderlich. Lasse das Feld nur bei der Übernahme einer bestehenden Konfiguration leer.",
             "proxy_intercepted": "Verbindung von einem Reverse-Proxy oder SSO-Portal abgefangen (z. B. Cloudflare Access). Richte die Integration direkt auf den TrueNAS-Host über dein LAN/VPN, oder nimm den WebSocket-Endpunkt von der Authentifizierung des Proxys aus.",
             "invalid_hostname": "Ungültiger Host. Gib nur den Hostnamen oder die IP-Adresse ein — ohne \"https://\", Pfad oder abschließenden Schrägstrich.",

@@ -45,7 +45,7 @@
             },
             "reauth_confirm": {
                 "title": "Ponowne uwierzytelnianie TrueNAS",
-                "description": "Klucz API dla „{name}” nie jest już prawidłowy. Wprowadź nowy klucz API, aby przywrócić połączenie.",
+                "description": "Logowanie dla „{name}” nie powiodło się. Wprowadź klucz API i nazwę użytkownika, do którego należy, aby przywrócić połączenie. Pozostaw nazwę użytkownika pustą, aby integracja ustaliła ją sama.",
                 "data": {
                     "api_key": "Klucz API",
                     "username": "Nazwa użytkownika"
@@ -69,7 +69,7 @@
             }
         },
         "error": {
-            "invalid_key": "Logowanie nie powiodło się, nieprawidłowy klucz API.",
+            "invalid_key": "Logowanie nie powiodło się. Sprawdź klucz API i nazwę użytkownika, do którego należy.",
             "api_key_required": "Klucz API jest wymagany dla nowej konfiguracji. Pozostaw go pusty tylko podczas przejmowania istniejącej konfiguracji.",
             "proxy_intercepted": "Połączenie zostało przechwycone przez reverse proxy lub portal SSO (np. Cloudflare Access). Skieruj integrację bezpośrednio na host TrueNAS przez sieć LAN/VPN lub wyłącz uwierzytelnianie proxy dla punktu końcowego WebSocket.",
             "invalid_hostname": "Nieprawidłowy host. Wprowadź tylko nazwę hosta lub adres IP — bez „https://”, ścieżki ani końcowego ukośnika.",

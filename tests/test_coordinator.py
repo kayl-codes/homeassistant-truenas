@@ -1907,6 +1907,33 @@ def test_store_learned_username_leaves_the_entry_alone(
     coord.hass.config_entries.async_update_entry.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (CONF_HOST, "other.local"),
+        (CONF_API_KEY, "other-key"),
+        (CONF_VERIFY_SSL, False),
+        (CONF_USERNAME, "other"),
+    ],
+)
+def test_connection_fingerprint_changes_with_each_connection_setting(
+    key: str, value: object
+) -> None:
+    """A changed setting must not inherit the previous outage's log dedup."""
+    data = {
+        CONF_HOST: "truenas.local",
+        CONF_API_KEY: "test-api-key",
+        CONF_VERIFY_SSL: True,
+        CONF_USERNAME: "admin",
+    }
+    before = coordinator_module._connection_fingerprint(SimpleNamespace(data=data))
+    after = coordinator_module._connection_fingerprint(
+        SimpleNamespace(data={**data, key: value})
+    )
+
+    assert before != after
+
+
 def test_init_passes_the_stored_username_to_the_api() -> None:
     """The stored owner reaches the API, so the login is auth.login_ex."""
     entry = _config_entry_stub()
