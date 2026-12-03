@@ -79,7 +79,8 @@ starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
 `SCANNING`), and **Scrub progress** shows the percentage, 100 % once finished and the last value
 for a canceled scrub. A pool keeps a single scan record, so while it holds a resilver instead of
-a scrub, **Scrub state**, **Scrub progress**, **Scrub start** and **Scrub end** show `unknown`.
+a scrub, **Scrub state**, **Scrub progress**, **Scrub started** and **Scrub finished** show
+`unknown`, and the pool's `scrub_*` attributes are left out.
 The read-only **Scrub time remaining** sensor shows TrueNAS's
 estimate, or `unknown` when the scrub is paused, not running, or has no positive estimate.
 
@@ -402,16 +403,26 @@ target:
 > **Refresh data button:** the TrueNAS device also has a diagnostic **Refresh data** button
 > that triggers `system_refresh` (an immediate re-poll) with one tap, no action call needed.
 
-# Install using HACS (recommended)
+# Install using HACS or the Home Assistant Marketplace (recommended)
+
+<!-- ha-marketplace:exclude-start -->
 
 [![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kayl-codes&repository=homeassistant-truenas&category=integration)
+
+**Home Assistant 2026.10 and older (HACS):**
 
 1. Click the **My Home Assistant** button above — it opens HACS on your own instance directly on this
    repository. (TrueNAS CE is part of the official HACS default store, so you can also just open
    **HACS → search for "TrueNAS CE"** instead.)
 2. Click **Download** to install the integration.
-3. Restart Home Assistant (full restart, not quick reload).
-4. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
+
+**Home Assistant 2026.11 and newer:** HACS is built into Home Assistant as the **Marketplace**, and the separate HACS installer is no longer available. Open the Marketplace, search for **TrueNAS CE** and install it from there.
+<!-- ha-marketplace:exclude-end -->
+
+Then, on every Home Assistant version:
+
+1. Restart Home Assistant (full restart, not quick reload).
+2. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
 
 
 Minimum requirements:
@@ -451,7 +462,7 @@ NOTES:
 
 ![Add Integration](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/setup_integration.png)
 * "Name of the integration" - Friendly name for this router
-* "Host" - The TrueNAS hostname or IP address. Best is a bare host such as `192.168.100.100` (a non-standard port may be appended with a colon, e.g. `192.168.100.100:8888`). If you paste a full URL, any scheme (`https://`) and path are stripped automatically.
+* "Host" - The TrueNAS hostname or IP address. Best is a bare host such as `192.168.100.100` (a non-standard port may be appended with a colon, e.g. `192.168.100.100:8888`). If you paste a full URL, any scheme (`https://`) and path are stripped automatically. A user name in front of the host (`user@nas`) or a space inside it is not accepted.
 * "API key" - TrueNAS API key for Home Assistant (see the required permissions note above)
 * "Username" - The TrueNAS user that owns the API key (listed next to the key under *Credentials → API Keys*). Optional: when left blank, the integration looks the user up from the key and stores it, so it logs in with TrueNAS's `auth.login_ex` method from then on. TrueNAS 27 is planned to drop the older `auth.login_with_api_key` login this lookup relies on, so enter the username if your TrueNAS no longer accepts the blank form. Existing entries pick the username up on their own at the next connection.
 * "Data size unit" - Choose how storage sizes are displayed. You can select between **GB** (Gigabytes, base 1000) and **GiB** (Gibibytes, base 1024). This will automatically adjust all dataset, pool, and memory sensors.
@@ -552,7 +563,7 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
 To completely remove the integration from Home Assistant:
 
 1. Go to **Settings → Devices & Services → TrueNAS**, open the entry menu (⋮) and select **Delete**. This removes the config entry together with all its devices and entities (including any stored dataset passphrases).
-2. To also remove the code, open **HACS**, search for **TrueNAS Community Edition**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
+2. To also remove the code, open the **Marketplace** (**HACS** on Home Assistant 2026.10 and older), search for **TrueNAS CE**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
 3. Optionally revoke the API key that was created for the integration in the TrueNAS UI (**Credentials → Users → API Keys**), since it is no longer needed.
 
 Long-term statistics recorded for the sensors are kept by Home Assistant's recorder and expire with your regular recorder purge settings; no manual cleanup is required.
