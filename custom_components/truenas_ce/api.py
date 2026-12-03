@@ -382,6 +382,18 @@ def _log_call_error(host: str, context: str, exc: TrueNASCallError) -> None:
     )
 
 
+# A bracketed IPv6 literal followed by a port ("[fe80::1]:8443"): the only
+# host:port form aiotruenas (1.10.0+) refuses, because it wants the port in its
+# own argument. "nas.local:8443" and "192.168.1.10:8443" still pass verbatim.
+_BRACKETED_IPV6_PORT_RE = re.compile(r"(\[[^\]]+\]):(\d+)")
+
+
+def _split_ipv6_port(host: str) -> tuple[str, int | None]:
+    """Split ``[ipv6]:port`` into ``("[ipv6]", port)``; leave any other host alone."""
+    match = _BRACKETED_IPV6_PORT_RE.fullmatch(host)
+    return (host, None) if match is None else (match.group(1), int(match.group(2)))
+
+
 # ---------------------------
 #   TrueNASAPI
 # ---------------------------
@@ -410,6 +422,7 @@ class TrueNASAPI:
         api_key: str,
         verify_ssl: bool = True,
         scheme: str = "wss",
+        username: str | None = None,
     ) -> None:
         """Initialize the TrueNAS API.
 
@@ -428,6 +441,12 @@ class TrueNASAPI:
             Whether to verify the SSL certificate when using ``wss``.
         scheme:
             WebSocket scheme, either ``"ws"`` or ``"wss"`` (default).
+        username:
+            TrueNAS user that owns ``api_key``. With it the login uses
+            ``auth.login_ex``, which TrueNAS keeps supporting; without it
+            aiotruenas falls back to the ``auth.login_with_api_key`` method
+            (deprecated in TrueNAS 26, planned for removal in 27 or 28) and
+            learns the owner from the first login, see :attr:`username`.
         """
         scheme = scheme.lower()
         if scheme not in ("ws", "wss"):
@@ -439,11 +458,14 @@ class TrueNASAPI:
         self._scheme = scheme
         self._error_key = weakref.ref(self)
         self._closed = False
+        client_host, client_port = _split_ipv6_port(host)
         self._client = TrueNASClient(
-            host,
+            client_host,
             api_key,
             verify_ssl=verify_ssl,
             use_tls=(scheme == "wss"),
+            port=client_port,
+            username=(username or "").strip() or None,
         )
 
     # ---------------------------
@@ -822,3 +844,12 @@ class TrueNASAPI:
     def scheme(self) -> str:
         """Return the scheme used for the WebSocket."""
         return self._scheme
+
+    @property
+    def username(self) -> str | None:
+        """Return the owner of the API key: the given or the learned user name.
+
+        ``None`` while unknown, i.e. before a login without a ``username``
+        succeeded, or when ``auth.me`` did not report one.
+        """
+        return self._client.username

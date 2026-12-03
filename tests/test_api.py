@@ -371,6 +371,77 @@ def test_init_rejects_invalid_scheme() -> None:
         TrueNASAPI("truenas.local", "key", scheme="http")
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("[::1]:8443", ("[::1]", 8443)),
+        ("[fe80::1%eth0]:8443", ("[fe80::1%eth0]", 8443)),
+        ("[::1]", ("[::1]", None)),
+        ("::1", ("::1", None)),
+        ("nas.local:8443", ("nas.local:8443", None)),
+        ("192.168.1.10:8443", ("192.168.1.10:8443", None)),
+        ("[::1]:", ("[::1]:", None)),
+        # The range of the port and the shape of the address are the client's
+        # concern (it raises or fails to connect); the split only separates.
+        ("[::1]:0", ("[::1]", 0)),
+        ("[::1]:99999", ("[::1]", 99999)),
+        ("[]:8443", ("[]:8443", None)),
+        ("user@[::1]:8443", ("user@[::1]:8443", None)),
+    ],
+)
+def test_split_ipv6_port(host: str, expected: tuple[str, int | None]) -> None:
+    """Only ``[ipv6]:port`` is split; every other host string passes verbatim."""
+    assert api_module._split_ipv6_port(host) == expected
+
+
+def test_init_passes_bracketed_ipv6_port_to_client_separately() -> None:
+    """aiotruenas 1.10.0 refuses "[::1]:8443" as a host and wants ``port=``."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("[::1]:8443", "key")
+    client_cls.assert_called_once_with(
+        "[::1]", "key", verify_ssl=True, use_tls=True, port=8443, username=None
+    )
+
+
+def test_init_keeps_hostname_port_in_host_for_client() -> None:
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("nas.local:8443", "key")
+    client_cls.assert_called_once_with(
+        "nas.local:8443", "key", verify_ssl=True, use_tls=True, port=None, username=None
+    )
+
+
+def test_init_passes_username_to_client() -> None:
+    """The key owner reaches aiotruenas, which then logs in via auth.login_ex."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("nas.local", "key", username="admin")
+    assert client_cls.call_args.kwargs["username"] == "admin"
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [("", None), ("   ", None), (" admin ", "admin")],
+)
+def test_init_strips_the_username(stored: str, expected: str | None) -> None:
+    """A blank stored name must not turn into a login with an empty username."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        TrueNASAPI("nas.local", "key", username=stored)
+    assert client_cls.call_args.kwargs["username"] == expected
+
+
+def test_username_property_returns_the_clients_username() -> None:
+    """The name learned by the client's login is what the entry stores."""
+    with patch.object(api_module, "TrueNASClient") as client_cls:
+        client_cls.return_value.username = "learned"
+        api = TrueNASAPI("nas.local", "key")
+    assert api.username == "learned"
+
+
+def test_init_real_client_accepts_bracketed_ipv6_with_port() -> None:
+    """The real aiotruenas client takes the split form (no ValueError)."""
+    TrueNASAPI("[::1]:8443", "key")
+
+
 # ---------------------------
 #   connect
 # ---------------------------

@@ -7,6 +7,7 @@
                     "name": "Nombre de la integración",
                     "host": "Anfitrión",
                     "api_key": "Clave API",
+                    "username": "Nombre de usuario",
                     "verify_ssl": "Verificar certificado SSL",
                     "cronjob_skip_disabled": "Omitir cronjobs deshabilitados en la ejecución manual",
                     "data_unit": "Unidad de tamaño de datos (GB o GiB)"
@@ -15,6 +16,7 @@
                     "name": "Un nombre descriptivo para distinguir esta instancia de TrueNAS de otras, si configura más de una.",
                     "host": "El nombre de host o la dirección IP de su instancia de TrueNAS, sin \"https://\", ruta ni barra final.",
                     "api_key": "Una clave API generada en TrueNAS en Credentials > API Keys.",
+                    "username": "El usuario de TrueNAS al que pertenece la clave API (aparece junto a la clave en Credentials > API Keys). Déjelo en blanco para que la integración lo averigüe; TrueNAS 27 y posteriores pueden exigirlo.",
                     "verify_ssl": "Verifique el certificado SSL de la instancia de TrueNAS. Desactive solo si usa un certificado autofirmado que no puede validar de otro modo.",
                     "cronjob_skip_disabled": "Omitir los cronjobs deshabilitados en TrueNAS al ejecutar la acción manual.",
                     "data_unit": "Elija si los tamaños de datos se muestran en unidades decimales (GB) o binarias (GiB)."
@@ -25,6 +27,7 @@
                 "data": {
                     "host": "Anfitrión",
                     "api_key": "Clave API",
+                    "username": "Nombre de usuario",
                     "verify_ssl": "Verificar certificado SSL",
                     "cronjob_skip_disabled": "Omitir cronjobs deshabilitados en la ejecución manual",
                     "data_unit": "Unidad de tamaño de datos (GB o GiB)",
@@ -33,6 +36,7 @@
                 "data_description": {
                     "host": "El nombre de host o la dirección IP de su instancia de TrueNAS, sin \"https://\", ruta ni barra final.",
                     "api_key": "Una clave API generada en TrueNAS en Credentials > API Keys.",
+                    "username": "El usuario de TrueNAS al que pertenece la clave API (aparece junto a la clave en Credentials > API Keys). Déjelo en blanco para que la integración lo averigüe; TrueNAS 27 y posteriores pueden exigirlo.",
                     "verify_ssl": "Verifique el certificado SSL de la instancia de TrueNAS. Desactive solo si usa un certificado autofirmado que no puede validar de otro modo.",
                     "cronjob_skip_disabled": "Omitir los cronjobs deshabilitados en TrueNAS al ejecutar la acción manual.",
                     "data_unit": "Elija si los tamaños de datos se muestran en unidades decimales (GB) o binarias (GiB).",
@@ -41,12 +45,14 @@
             },
             "reauth_confirm": {
                 "title": "Reautenticar TrueNAS",
-                "description": "La clave API de \"{name}\" ya no es válida. Introduzca una nueva clave API para restablecer la conexión.",
+                "description": "Error de inicio de sesión para «{name}». Introduzca la clave API y el nombre del usuario al que pertenece para restablecer la conexión. Deje el nombre de usuario en blanco para que la integración lo averigüe.",
                 "data": {
-                    "api_key": "Clave API"
+                    "api_key": "Clave API",
+                    "username": "Nombre de usuario"
                 },
                 "data_description": {
-                    "api_key": "La nueva clave API generada en TrueNAS en Credentials > API Keys."
+                    "api_key": "La nueva clave API generada en TrueNAS en Credentials > API Keys.",
+                    "username": "El usuario de TrueNAS al que pertenece la clave API (aparece junto a la clave en Credentials > API Keys). Déjelo en blanco para que la integración lo averigüe; TrueNAS 27 y posteriores pueden exigirlo."
                 }
             },
             "migrate": {
@@ -63,7 +69,7 @@
             }
         },
         "error": {
-            "invalid_key": "Error de inicio de sesión, clave API inválida.",
+            "invalid_key": "Error de inicio de sesión. Compruebe la clave API y el nombre del usuario al que pertenece.",
             "api_key_required": "Se requiere una clave API para una configuración nueva. Déjela en blanco solo al tomar el control de una configuración existente.",
             "proxy_intercepted": "Conexión interceptada por un proxy inverso o portal SSO (p. ej. Cloudflare Access). Apunte la integración directamente al host de TrueNAS a través de su LAN/VPN, o exima el punto final WebSocket de la autenticación del proxy.",
             "invalid_hostname": "Host inválido. Introduzca solo el nombre de host o la dirección IP — sin \"https://\", ruta ni barra final.",
@@ -172,6 +178,9 @@
         }
     },
     "exceptions": {
+        "invalid_host": {
+            "message": "El host de TrueNAS configurado no es un nombre de host ni una dirección IP utilizable. Abre el menú de la integración, elige Reconfigurar e introduce un nombre de host o una dirección IP sin esquema ni ruta."
+        },
         "unsupported_action": {
             "message": "La acción {action} no es compatible con esta entidad de TrueNAS ({entity_id})"
         },

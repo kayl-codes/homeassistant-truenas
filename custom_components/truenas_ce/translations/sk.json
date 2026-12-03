@@ -7,6 +7,7 @@
                     "name": "Názov integrácie",
                     "host": "Hostiteľ",
                     "api_key": "API kľúč",
+                    "username": "Používateľské meno",
                     "verify_ssl": "Overte certifikát SSL",
                     "cronjob_skip_disabled": "Pri manuálnom spustení preskočiť zakázané cron úlohy",
                     "data_unit": "Jednotka veľkosti údajov (GB alebo GiB)"
@@ -15,6 +16,7 @@
                     "name": "Zrozumiteľný názov na odlíšenie tejto inštancie TrueNAS od ostatných, ak nastavujete viac ako jednu.",
                     "host": "Názov hostiteľa alebo IP adresa vašej inštancie TrueNAS, bez \"https://\", cesty alebo koncovej lomky.",
                     "api_key": "API kľúč vytvorený v TrueNAS v časti Credentials > API Keys.",
+                    "username": "Používateľ TrueNAS, ktorému patrí kľúč API (uvedený vedľa kľúča v Credentials > API Keys). Nechajte prázdne, aby ho integrácia zistila sama; TrueNAS 27 a novší ho môže vyžadovať.",
                     "verify_ssl": "Overiť SSL certifikát inštancie TrueNAS. Vypnite iba vtedy, ak používate samopodpísaný certifikát, ktorý inak nemožno overiť.",
                     "cronjob_skip_disabled": "Pri manuálnom spustení akcie preskočiť cron úlohy zakázané v TrueNAS.",
                     "data_unit": "Vyberte, či sa veľkosti údajov zobrazujú v desiatkových (GB) alebo binárnych (GiB) jednotkách."
@@ -25,6 +27,7 @@
                 "data": {
                     "host": "Hostiteľ",
                     "api_key": "API kľúč",
+                    "username": "Používateľské meno",
                     "verify_ssl": "Overte certifikát SSL",
                     "cronjob_skip_disabled": "Pri manuálnom spustení preskočiť zakázané cron úlohy",
                     "data_unit": "Jednotka veľkosti údajov (GB alebo GiB)",
@@ -33,6 +36,7 @@
                 "data_description": {
                     "host": "Názov hostiteľa alebo IP adresa vašej inštancie TrueNAS, bez \"https://\", cesty alebo koncovej lomky.",
                     "api_key": "API kľúč vytvorený v TrueNAS v časti Credentials > API Keys.",
+                    "username": "Používateľ TrueNAS, ktorému patrí kľúč API (uvedený vedľa kľúča v Credentials > API Keys). Nechajte prázdne, aby ho integrácia zistila sama; TrueNAS 27 a novší ho môže vyžadovať.",
                     "verify_ssl": "Overiť SSL certifikát inštancie TrueNAS. Vypnite iba vtedy, ak používate samopodpísaný certifikát, ktorý inak nemožno overiť.",
                     "cronjob_skip_disabled": "Pri manuálnom spustení akcie preskočiť cron úlohy zakázané v TrueNAS.",
                     "data_unit": "Vyberte, či sa veľkosti údajov zobrazujú v desiatkových (GB) alebo binárnych (GiB) jednotkách.",
@@ -41,12 +45,14 @@
             },
             "reauth_confirm": {
                 "title": "Opätovná autentifikácia TrueNAS",
-                "description": "API kľúč pre \"{name}\" už nie je platný. Zadajte nový API kľúč na obnovenie pripojenia.",
+                "description": "Prihlásenie pre „{name}“ zlyhalo. Zadajte kľúč API a meno používateľa, ktorému patrí, aby sa obnovilo spojenie. Meno používateľa nechajte prázdne, aby ho integrácia zistila sama.",
                 "data": {
-                    "api_key": "API kľúč"
+                    "api_key": "API kľúč",
+                    "username": "Používateľské meno"
                 },
                 "data_description": {
-                    "api_key": "Nový API kľúč vytvorený v TrueNAS v časti Credentials > API Keys."
+                    "api_key": "Nový API kľúč vytvorený v TrueNAS v časti Credentials > API Keys.",
+                    "username": "Používateľ TrueNAS, ktorému patrí kľúč API (uvedený vedľa kľúča v Credentials > API Keys). Nechajte prázdne, aby ho integrácia zistila sama; TrueNAS 27 a novší ho môže vyžadovať."
                 }
             },
             "migrate": {
@@ -63,7 +69,7 @@
             }
         },
         "error": {
-            "invalid_key": "Prihlásenie zlyhalo, neplatný kľúč API.",
+            "invalid_key": "Prihlásenie zlyhalo. Skontrolujte kľúč API a meno používateľa, ktorému patrí.",
             "api_key_required": "Pre novú konfiguráciu je potrebný API kľúč. Nechajte ho prázdny iba pri prevzatí existujúcej konfigurácie.",
             "proxy_intercepted": "Spojenie zachytené reverzným proxy alebo SSO portálom (napr. Cloudflare Access). Nasmerujte integráciu priamo na hostiteľa TrueNAS cez vašu LAN/VPN, alebo vyňmite koncový bod WebSocket z autentifikácie proxy.",
             "invalid_hostname": "Neplatný hostiteľ. Zadajte len názov hostiteľa alebo IP adresu — bez \"https://\", cesty alebo koncovej lomky.",
@@ -172,6 +178,9 @@
         }
     },
     "exceptions": {
+        "invalid_host": {
+            "message": "Nastavený hostiteľ TrueNAS nie je použiteľný názov hostiteľa ani IP adresa. Otvorte ponuku integrácie, vyberte Rekonfigurovať a zadajte názov hostiteľa alebo IP adresu bez schémy a cesty."
+        },
         "unsupported_action": {
             "message": "Akcia {action} nie je touto entitou TrueNAS podporovaná ({entity_id})"
         },

@@ -464,6 +464,7 @@ NOTES:
 * "Name of the integration" - Friendly name for this router
 * "Host" - The TrueNAS hostname or IP address. Best is a bare host such as `192.168.100.100` (a non-standard port may be appended with a colon, e.g. `192.168.100.100:8888`). If you paste a full URL, any scheme (`https://`) and path are stripped automatically.
 * "API key" - TrueNAS API key for Home Assistant (see the required permissions note above)
+* "Username" - The TrueNAS user that owns the API key (listed next to the key under *Credentials → API Keys*). Optional: when left blank, the integration looks the user up from the key and stores it, so it logs in with TrueNAS's `auth.login_ex` method from then on. TrueNAS 27 is planned to drop the older `auth.login_with_api_key` login this lookup relies on, so enter the username if your TrueNAS no longer accepts the blank form. Existing entries pick the username up on their own at the next connection.
 * "Data size unit" - Choose how storage sizes are displayed. You can select between **GB** (Gigabytes, base 1000) and **GiB** (Gibibytes, base 1024). This will automatically adjust all dataset, pool, and memory sensors.
 
 ### Remote access, reverse proxies & Cloudflare
@@ -480,9 +481,9 @@ The integration talks to TrueNAS over its modern JSON-RPC 2.0 **WebSocket** API 
 If the stored API key stops working (revoked, deleted, or its user's account is disabled on
 TrueNAS), Home Assistant raises a **Repairs** issue instead of silently leaving every entity
 "unavailable". Open **Settings → Devices & Services** (or **Settings → Repairs**), click the
-TrueNAS notification and enter a new API key — the integration reconnects immediately and
-existing entities, history and statistics are preserved. No need to remove and re-add the
-integration.
+TrueNAS notification and enter a new API key (and, if asked, the username that owns it) — the
+integration reconnects immediately and existing entities, history and statistics are preserved.
+No need to remove and re-add the integration.
 
 ## Entity Availability
 

@@ -35,11 +35,16 @@ from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
     CONF_NAME,
+    CONF_USERNAME,
     CONF_VERIFY_SSL,
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    HomeAssistantError,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.recorder import get_instance
@@ -138,11 +143,13 @@ def _connection_fingerprint(config_entry: ConfigEntry) -> str:
     is actually established, so a reconfigure that flips it while the host
     stays unreachable should also get a fresh ERROR diagnostic rather than
     silently inheriting the previous setting's dedup state (caught by
-    Sourcery on PR #153).
+    Sourcery on PR #153). CONF_USERNAME is included for the same reason: it
+    selects the login method and can be changed on its own.
     """
     raw = (
         f"{config_entry.data[CONF_HOST]}|{config_entry.data[CONF_API_KEY]}"
         f"|{config_entry.data[CONF_VERIFY_SSL]}"
+        f"|{config_entry.data.get(CONF_USERNAME, '')}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -728,11 +735,26 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         }
 
-        self.api = TrueNASAPI(
-            config_entry.data[CONF_HOST],
-            config_entry.data[CONF_API_KEY],
-            config_entry.data[CONF_VERIFY_SSL],
-        )
+        try:
+            self.api = TrueNASAPI(
+                config_entry.data[CONF_HOST],
+                config_entry.data[CONF_API_KEY],
+                config_entry.data[CONF_VERIFY_SSL],
+                username=config_entry.data.get(CONF_USERNAME),
+            )
+        except ValueError:
+            # aiotruenas validates the host and rejects strings an older release
+            # accepted (e.g. "user@nas", a space). Without this, a stored host
+            # like that ends setup in an unexplained "unexpected error" instead
+            # of a message that says what to fix. The message leaves the host
+            # out on purpose: sanitize_host keeps URL userinfo ("user:key@"),
+            # which must not reach the UI or the log. The ValueError is not
+            # chained either (``from None``): Home Assistant logs the setup
+            # traceback including the cause, and the library's wording is not
+            # ours to rely on to keep the host out of it.
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="invalid_host"
+            ) from None
         # Normalized TrueNAS domain state (aiotruenas.domain.state.TrueNASState),
         # incrementally taking over the parse_api(...) normalization this
         # coordinator used to do inline -- see MIGRATION_PLAN.md in the
@@ -950,6 +972,35 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.set_optimistic_running(data_path, object_id)
 
     # ---------------------------
+    #   _store_learned_username
+    # ---------------------------
+    def _store_learned_username(self) -> None:
+        """Save the API key's owner in the entry once a login has learned it.
+
+        An entry set up before the username existed logs in without one;
+        aiotruenas then asks TrueNAS who owns the key. Keeping the answer lets
+        the next start log in with ``auth.login_ex``, which TrueNAS keeps,
+        instead of ``auth.login_with_api_key``, which it is removing. No reload
+        follows: the entry has no update listener for data changes.
+        """
+        if self.config_entry.data.get(CONF_USERNAME):
+            return
+        username = self.api.username
+        if not username:
+            _LOGGER.warning(
+                "TrueNAS %s: could not look up the user that owns the API key, "
+                "so the login still uses a method TrueNAS is removing; enter "
+                "the username under Reconfigure (the lookup is also retried "
+                "after the next reconnect)",
+                self.host,
+            )
+            return
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            data={**self.config_entry.data, CONF_USERNAME: username},
+        )
+
+    # ---------------------------
     #   _async_ensure_connected
     # ---------------------------
     async def _async_ensure_connected(self) -> None:
@@ -1002,10 +1053,11 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     expected_reason,
                 )
             self._note_connection_recovered()
+            self._store_learned_username()
             return
 
         if self.api.error == ERR_INVALID_KEY:
-            raise ConfigEntryAuthFailed("Invalid TrueNAS API key")
+            raise ConfigEntryAuthFailed("TrueNAS rejected the API key or the username")
         if self._connection_failing:
             if self.api.error != self._connection_failing_error:
                 # The persisted marker survives coordinator recreation (see

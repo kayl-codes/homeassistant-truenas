@@ -20,15 +20,17 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
+from aiotruenas import TrueNASClient
 from aiotruenas.exceptions import (
     TrueNASAuthenticationError,
     TrueNASConnectionRefusedError,
 )
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 
+from custom_components.truenas_ce import api as api_module
 from custom_components.truenas_ce import config_flow, const
 from custom_components.truenas_ce.config_flow import (
     TrueNASConfigFlow,
@@ -53,6 +55,27 @@ from custom_components.truenas_ce.const import (
 # ---------------------------
 #   _base_schema
 # ---------------------------
+@pytest.mark.parametrize(
+    ("submitted", "stored", "expected"),
+    [
+        pytest.param({CONF_USERNAME: " a "}, {}, "a", id="stripped"),
+        pytest.param({CONF_USERNAME: "b"}, {CONF_USERNAME: "a"}, "b", id="replaces"),
+        pytest.param({CONF_USERNAME: ""}, {CONF_USERNAME: "a"}, None, id="blank"),
+        pytest.param({CONF_USERNAME: "   "}, {CONF_USERNAME: "a"}, None, id="spaces"),
+        pytest.param({CONF_USERNAME: None}, {CONF_USERNAME: "a"}, None, id="none"),
+        pytest.param({}, {CONF_USERNAME: "a"}, None, id="missing"),
+    ],
+)
+def test_apply_username_input(
+    submitted: dict[str, object], stored: dict[str, object], expected: str | None
+) -> None:
+    """A blank or missing username forgets the stored one; the input is consumed."""
+    config = dict(stored)
+    config_flow._apply_username_input(submitted, config)
+    assert config.get(CONF_USERNAME) == expected
+    assert CONF_USERNAME not in submitted
+
+
 def test_base_schema_api_key_is_optional_not_required() -> None:
     """Regression guard for #158: a ``vol.Required`` API key field blocks
     blank submission client-side regardless of its default, which made the
@@ -379,6 +402,38 @@ async def test_validate_connection_invalid_host_sets_error() -> None:
     assert errors[CONF_HOST] == config_flow.ERR_INVALID_HOSTNAME
 
 
+@pytest.mark.parametrize(
+    ("host", "logged"),
+    [
+        ("user:secret@nas.local", "nas.local"),
+        ("user:p@ss@nas.local:8443", "nas.local:8443"),
+        ("nas local", "nas local"),
+    ],
+)
+async def test_validate_connection_rejected_host_log_has_no_userinfo(
+    host: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A host aiotruenas 1.10.0 rejects is logged without ``user:pass@``.
+
+    The real client is used, so the rejection comes from aiotruenas itself.
+    """
+    flow = TrueNASConfigFlow()
+    config = {CONF_HOST: host, CONF_API_KEY: "key", CONF_VERIFY_SSL: True}
+    errors: dict[str, str] = {}
+    caplog.set_level(logging.DEBUG)
+    await flow._validate_connection(config, errors)
+    assert errors[CONF_HOST] == config_flow.ERR_INVALID_HOSTNAME
+    records = [r for r in caplog.records if r.name == config_flow.__name__]
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (
+            logging.ERROR,
+            f"TrueNAS host {logged!r} is not a usable hostname or IP address",
+        )
+    ]
+    assert "secret" not in caplog.text
+    assert "p@ss" not in caplog.text
+
+
 async def test_validate_connection_success_sets_no_errors() -> None:
     flow = TrueNASConfigFlow()
     config = {CONF_HOST: "nas.local", CONF_API_KEY: "key", CONF_VERIFY_SSL: True}
@@ -534,6 +589,79 @@ async def test_probe_is_truenas_false_when_connect_raises() -> None:
         assert await TrueNASConfigFlow._probe_is_truenas("1.2.3.4") is None
     assert mock_api.call_count == 1
     assert api.disconnect.await_count == 1
+
+
+async def test_probe_is_truenas_skips_host_the_client_rejects(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A candidate aiotruenas refuses at construction is "not TrueNAS", not a crash.
+
+    aiotruenas 1.10.0 raises ValueError for a host with "@" or a space before
+    any connection is made. The real client is used on purpose.
+    """
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ValueError) as rejected:
+        TrueNASClient("user@nas.local", "-")
+    connect = AsyncMock(side_effect=TrueNASConnectionRefusedError("refused"))
+    with patch("aiotruenas.TrueNASClient.connect", connect):
+        assert await TrueNASConfigFlow._probe_is_truenas("user@nas.local") is None
+    connect.assert_not_awaited()
+    probe_records = [r for r in caplog.records if r.name == config_flow.__name__]
+    assert [(r.levelno, r.getMessage()) for r in probe_records] == [
+        (
+            logging.DEBUG,
+            f"TrueNAS probe candidate 'user@nas.local' is not a usable host: "
+            f"{rejected.value}",
+        )
+    ]
+
+
+async def test_probe_is_truenas_tries_ipv6_port_candidate_with_real_client() -> None:
+    """The ``[ipv6]:port`` fallback candidate still reaches connect().
+
+    aiotruenas 1.10.0 refuses that string as a host; TrueNASAPI hands the port
+    over separately, so discovery on a non-default port keeps working for IPv6.
+    """
+    connect = AsyncMock(side_effect=TrueNASConnectionRefusedError("refused"))
+    with (
+        patch("aiotruenas.TrueNASClient.connect", connect),
+        # wraps= keeps the real client, so only the constructor arguments are seen.
+        patch.object(api_module, "TrueNASClient", wraps=TrueNASClient) as client_cls,
+    ):
+        assert await TrueNASConfigFlow._probe_is_truenas("[::1]", 8443) is None
+    # The bare host is probed first, then the fallback "[::1]:8443", which
+    # reaches the client as host "[::1]" with port=8443.
+    assert client_cls.call_args_list == [
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=None, username=None),
+        call("[::1]", "-", verify_ssl=False, use_tls=True, port=8443, username=None),
+    ]
+    assert connect.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("discovered", "port", "expected"),
+    [
+        ("fe80::1", 8443, ["[fe80::1]", "[fe80::1]:8443"]),
+        ("FE80::1%eth0", 8443, ["[fe80::1%eth0]", "[fe80::1%eth0]:8443"]),
+        ("2001:db8::5", 8443, ["[2001:db8::5]", "[2001:db8::5]:8443"]),
+        ("nas.local", 8443, ["nas.local", "nas.local:8443"]),
+        ("192.168.1.10", 8443, ["192.168.1.10", "192.168.1.10:8443"]),
+        ("fe80::1", 80, ["[fe80::1]"]),
+        ("fe80::1", 443, ["[fe80::1]"]),
+        ("fe80::1", None, ["[fe80::1]"]),
+    ],
+)
+def test_probe_candidates_from_discovered_host(
+    discovered: str, port: int | None, expected: list[str]
+) -> None:
+    """A bare IPv6 address from mDNS is bracketed before the port is appended.
+
+    ``_probe_candidates`` normalises the host itself, so even a raw discovered
+    address gives the fallback "[fe80::1]:8443" (which TrueNASAPI splits into
+    host and port), never the ambiguous "fe80::1:8443". The raw address goes
+    in on purpose: the test must not do the bracketing for the code under test.
+    """
+    assert config_flow._probe_candidates(discovered, port) == expected
 
 
 async def test_probe_is_truenas_true_when_disconnect_raises() -> None:
