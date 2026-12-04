@@ -159,12 +159,40 @@ async def test_app_update_async_install_success() -> None:
     update.async_write_ha_state = MagicMock()
     update._async_track_upgrade_job = AsyncMock(return_value={"state": "SUCCESS"})
     await update.async_install(version=None, backup=False)
-    update.coordinator.api.query.assert_awaited_once_with("app.upgrade", ["a1"])
+    update.coordinator.api.query.assert_awaited_once_with(
+        "app.upgrade",
+        [
+            "a1",
+            {
+                "app_version": "latest",
+                "snapshot_hostpaths": False,
+            },
+        ],
+    )
     assert update._data["update_jobid"] == 99
     assert update._data["update_progress"] == 0
     update.async_write_ha_state.assert_called_once()
     update._async_track_upgrade_job.assert_awaited_once()
     update.coordinator.async_request_refresh.assert_awaited_once()
+
+
+async def test_app_update_async_install_with_backup() -> None:
+    update = _make_app_update({"id": "a1"})
+    update.coordinator.data["app"] = {"a1": {"state": "RUNNING"}}
+    update.coordinator.api.query.return_value = 99
+    update.async_write_ha_state = MagicMock()
+    update._async_track_upgrade_job = AsyncMock(return_value={"state": "SUCCESS"})
+    await update.async_install(version=None, backup=True)
+    update.coordinator.api.query.assert_awaited_once_with(
+        "app.upgrade",
+        [
+            "a1",
+            {
+                "app_version": "latest",
+                "snapshot_hostpaths": True,
+            },
+        ],
+    )
 
 
 async def test_app_update_async_install_failure_raises() -> None:
@@ -194,17 +222,27 @@ async def test_app_update_async_install_matches_int_id_against_str_keyed_app_map
     update.async_write_ha_state = MagicMock()
     update._async_track_upgrade_job = AsyncMock(return_value={"state": "SUCCESS"})
     await update.async_install(version=None, backup=False)
-    update.coordinator.api.query.assert_awaited_once_with("app.upgrade", [5])
+    update.coordinator.api.query.assert_awaited_once_with(
+        "app.upgrade",
+        [
+            5,
+            {
+                "app_version": "latest",
+                "snapshot_hostpaths": False,
+            },
+        ],
+    )
 
 
 # ---------------------------
 #   App update job progress tracking
 # ---------------------------
-def test_app_update_supports_progress_feature() -> None:
+def test_app_update_supports_progress_and_backup_features() -> None:
     from homeassistant.components.update import UpdateEntityFeature
 
     update = _make_app_update({})
     assert update.supported_features & UpdateEntityFeature.PROGRESS
+    assert update.supported_features & UpdateEntityFeature.BACKUP
 
 
 def test_app_update_percentage_while_running() -> None:
@@ -278,7 +316,16 @@ async def test_app_update_async_install_tracks_job_until_success() -> None:
     with patch("custom_components.truenas_ce.update.asyncio.sleep", AsyncMock()):
         await update.async_install(version=None, backup=False)
 
-    update.coordinator.api.query.assert_awaited_once_with("app.upgrade", ["a1"])
+    update.coordinator.api.query.assert_awaited_once_with(
+        "app.upgrade",
+        [
+            "a1",
+            {
+                "app_version": "latest",
+                "snapshot_hostpaths": False,
+            },
+        ],
+    )
     assert update.coordinator.async_refresh_app_update_job.await_count == 3
     # State is pushed after job start and after every job poll.
     assert update.async_write_ha_state.call_count >= 4
