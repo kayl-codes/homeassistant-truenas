@@ -52,7 +52,7 @@ Monitor and control your TrueNAS device from Home Assistant.
  * Create a Dataset Snapshot
  * Lock / unlock encrypted Datasets and store passphrases for automated unlock
  * **Refresh coordinator data on demand** (System Refresh action)
- * Update Sensor, including **live progress** while an app update installs and automatic recovery when it fails
+ * Update Sensor, including **live progress**, optional host-path snapshots, and automatic recovery when an app update fails
  * Reboot and Shutdown TrueNAS system
  * Configurable poll interval, data unit, behaviour and per-group sensor toggles (Options)
 
@@ -169,6 +169,12 @@ Each app's **Update** entity supports Home Assistant's install-progress feature:
 starting an update, it reports the live `update_percentage` and a short status description
 while the TrueNAS upgrade job runs, and surfaces a failed/aborted job as an error instead of
 finishing silently.
+
+The update dialog also supports Home Assistant's **Backup** option. Enabling it passes
+`snapshot_hostpaths: true` to `app.upgrade`, so TrueNAS snapshots the app's host-path
+datasets immediately before upgrading. This is not a full application backup: it does not
+include the app configuration, database, or ix-volume data unless those locations are
+configured as host paths. The option has no effect for apps without host-path volumes.
 
 If an update fails, TrueNAS can leave the app stopped. The integration then starts the app
 again and shows a persistent notification with the TrueNAS reason. A later successful update
