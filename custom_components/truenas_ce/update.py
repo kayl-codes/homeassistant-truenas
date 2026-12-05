@@ -236,7 +236,9 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         super().__init__(coordinator, entity_description, uid)
 
         self._attr_supported_features = (
-            UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+            UpdateEntityFeature.INSTALL
+            | UpdateEntityFeature.PROGRESS
+            | UpdateEntityFeature.BACKUP
         )
         # While > 0, install flows own their jobs (see _watch_adopted_upgrade).
         self._installs_in_flight = 0
@@ -313,15 +315,24 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
 
         self._installs_in_flight += 1
         try:
-            await self._async_install_upgrade()
+            await self._async_install_upgrade(backup)
         finally:
             self._installs_in_flight -= 1
             # An upgrade adopted meanwhile that is not ours is watched now.
             self._watch_adopted_upgrade()
 
-    async def _async_install_upgrade(self) -> None:
+    async def _async_install_upgrade(self, backup: bool) -> None:
         """Start the upgrade job and act on its outcome."""
-        job_id = await self.coordinator.api.query("app.upgrade", [self._data["id"]])
+        job_id = await self.coordinator.api.query(
+            "app.upgrade",
+            [
+                self._data["id"],
+                {
+                    "app_version": "latest",
+                    "snapshot_hostpaths": backup,
+                },
+            ],
+        )
         if job_id is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
