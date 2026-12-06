@@ -141,6 +141,29 @@ def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
     return created if created > 0 else None
 
 
+def _expired_upgrade_snapshot_name(snap: Any, cutoff_epoch: float) -> str | None:
+    """Return the snapshot's name if it is an expired, unheld app-upgrade snapshot."""
+    if not isinstance(snap, Mapping):
+        return None
+    holds = snap.get("holds")
+    if not isinstance(holds, Mapping | list | tuple):
+        _LOGGER.debug(
+            "Not deleting app upgrade snapshot %s: hold information is "
+            "missing or malformed",
+            snap.get("name"),
+        )
+        return None
+    name = snap.get("name")
+    if (
+        holds
+        or not isinstance(name, str)
+        or not name.partition("@")[2].startswith(APP_UPGRADE_SNAPSHOT_PREFIX)
+    ):
+        return None
+    created = _snapshot_creation_epoch(snap)
+    return name if created is not None and created < cutoff_epoch else None
+
+
 def _expired_upgrade_snapshots(snapshots: Any, cutoff_epoch: float) -> list[str]:
     """Return the names of app-upgrade snapshots created before the cutoff.
 
@@ -153,29 +176,8 @@ def _expired_upgrade_snapshots(snapshots: Any, cutoff_epoch: float) -> list[str]
     """
     if not isinstance(snapshots, list):
         return []
-    expired: list[str] = []
-    for snap in snapshots:
-        if not isinstance(snap, Mapping):
-            continue
-        holds = snap.get("holds")
-        if not isinstance(holds, Mapping | list | tuple):
-            _LOGGER.debug(
-                "Not deleting app upgrade snapshot %s: hold information is "
-                "missing or malformed",
-                snap.get("name"),
-            )
-            continue
-        if holds:
-            continue
-        name = snap.get("name")
-        if not isinstance(name, str) or "@" not in name:
-            continue
-        if not name.partition("@")[2].startswith(APP_UPGRADE_SNAPSHOT_PREFIX):
-            continue
-        created = _snapshot_creation_epoch(snap)
-        if created is not None and created < cutoff_epoch:
-            expired.append(name)
-    return expired
+    names = (_expired_upgrade_snapshot_name(snap, cutoff_epoch) for snap in snapshots)
+    return [name for name in names if name is not None]
 
 
 # hass.data[DOMAIN] key for the cross-instance _connection_failing marker; see
