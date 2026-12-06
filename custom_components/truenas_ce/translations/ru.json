@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Введите целое число дней."
+        },
         "step": {
             "init": {
                 "title": "Параметры TrueNAS",

@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Wpisz całkowitą liczbę dni."
+        },
         "step": {
             "init": {
                 "title": "Opcje TrueNAS",

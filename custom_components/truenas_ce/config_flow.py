@@ -44,6 +44,7 @@ from .const import (
     CONF_MONITORED_GROUPS,
     CONF_POLL_INTERVAL,
     CONF_SNAPSHOT_RETENTION_DAYS,
+    CONF_STATISTICS_CLEANUP_IGNORED,
     CONF_SYSTEM_ID,
     DEFAULT_BEHAVIORS,
     DEFAULT_CRONJOB_SKIP_DISABLED,
@@ -1396,14 +1397,26 @@ class TrueNASOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and process the options form."""
+        errors: dict[str, str] = {}
         if user_input is not None:
             data = dict(user_input)
-            if CONF_SNAPSHOT_RETENTION_DAYS in data:
-                # NumberSelector yields a float; store whole days.
-                data[CONF_SNAPSHOT_RETENTION_DAYS] = int(
-                    data[CONF_SNAPSHOT_RETENTION_DAYS]
-                )
-            return self.async_create_entry(data=data)
+            days = data.get(CONF_SNAPSHOT_RETENTION_DAYS)
+            if days is not None:
+                # NumberSelector yields a float and does not enforce its step
+                # server-side. int() would truncate 1.5 to one day and delete
+                # earlier than asked, so reject it instead.
+                if float(days).is_integer():
+                    data[CONF_SNAPSHOT_RETENTION_DAYS] = int(days)
+                else:
+                    errors[CONF_SNAPSHOT_RETENTION_DAYS] = "invalid_retention_days"
+            if not errors:
+                # The form does not offer the repair-only "ignore" flag; keep
+                # it, or saving any option would bring the repair back.
+                if CONF_STATISTICS_CLEANUP_IGNORED in self.config_entry.options:
+                    data[CONF_STATISTICS_CLEANUP_IGNORED] = self.config_entry.options[
+                        CONF_STATISTICS_CLEANUP_IGNORED
+                    ]
+                return self.async_create_entry(data=data)
 
         # A pre-existing entry may still carry CONF_DATA_UNIT only in .data
         # (from before it moved to .options); fall back to it here so the
@@ -1414,7 +1427,10 @@ class TrueNASOptionsFlow(OptionsFlowWithReload):
             CONF_DATA_UNIT,
             self.config_entry.data.get(CONF_DATA_UNIT, DEFAULT_DATA_UNIT),
         )
+        if user_input is not None:
+            options |= user_input  # show what was submitted, not the old values
         return self.async_show_form(
             step_id="init",
             data_schema=_options_schema(options),
+            errors=errors,
         )

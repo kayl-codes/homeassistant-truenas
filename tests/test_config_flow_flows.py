@@ -45,6 +45,7 @@ from custom_components.truenas_ce.const import (
     CONF_MONITORED_GROUPS,
     CONF_POLL_INTERVAL,
     CONF_SNAPSHOT_RETENTION_DAYS,
+    CONF_STATISTICS_CLEANUP_IGNORED,
     CONF_SYSTEM_ID,
     DEFAULT_CRONJOB_SKIP_DISABLED,
     DEFAULT_DATA_UNIT,
@@ -1741,6 +1742,68 @@ async def test_options_flow_stores_snapshot_retention_as_int(
     stored = result["data"][CONF_SNAPSHOT_RETENTION_DAYS]
     assert stored == 14
     assert isinstance(stored, int)
+
+
+@pytest.mark.parametrize("fraction", [1.5, 0.5, 13.999])
+async def test_options_flow_rejects_fractional_snapshot_retention(
+    hass: HomeAssistant, fraction: float
+) -> None:
+    """A fractional number of days is refused, not truncated to fewer days.
+
+    The NumberSelector does not enforce its step on the server, so an API
+    client can submit 1.5; int() would store 1 and delete earlier than asked.
+    """
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(), options={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_POLL_INTERVAL: "30",
+            CONF_DATA_UNIT: "GB",
+            CONF_BEHAVIORS: [],
+            CONF_MONITORED_GROUPS: [],
+            CONF_SNAPSHOT_RETENTION_DAYS: fraction,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SNAPSHOT_RETENTION_DAYS: "invalid_retention_days"}
+    assert CONF_SNAPSHOT_RETENTION_DAYS not in entry.options
+    # The form is shown again with what was submitted, not with the old values.
+    shown = result["data_schema"]({})
+    assert shown[CONF_SNAPSHOT_RETENTION_DAYS] == fraction
+    assert shown[CONF_POLL_INTERVAL] == "30"
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+async def test_options_flow_keeps_the_statistics_cleanup_ignore_flag(
+    hass: HomeAssistant, ignored: bool
+) -> None:
+    """The form omits the repair-only ignore flag; saving must not drop it.
+
+    Dropping it would bring the dismissed "orphaned statistics" repair back.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=_user_input(),
+        options={CONF_STATISTICS_CLEANUP_IGNORED: ignored},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_POLL_INTERVAL: "30",
+            CONF_DATA_UNIT: "GB",
+            CONF_BEHAVIORS: [],
+            CONF_MONITORED_GROUPS: [],
+            CONF_SNAPSHOT_RETENTION_DAYS: 14,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_STATISTICS_CLEANUP_IGNORED] is ignored
 
 
 async def test_options_flow_snapshot_retention_defaults_to_off(

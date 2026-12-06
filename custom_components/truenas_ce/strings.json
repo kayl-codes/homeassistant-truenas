@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Enter a whole number of days."
+        },
         "step": {
             "init": {
                 "title": "TrueNAS Options",

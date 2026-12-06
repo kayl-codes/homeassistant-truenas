@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Zadajte celé číslo dní."
+        },
         "step": {
             "init": {
                 "title": "Možnosti TrueNAS",
