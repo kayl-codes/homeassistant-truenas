@@ -15,6 +15,10 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 ## [Unreleased]
 
 ### Added
+- **Optional host-path snapshots before app upgrades.** App **Update** entities now support
+  Home Assistant's **Backup** option. When selected, the integration asks TrueNAS to snapshot
+  the app's host-path datasets before upgrading; this is not a full backup of app config,
+  databases, or ix-volumes, and has no effect when the app has no host paths. (#251)
 - **Username field and a login that TrueNAS keeps supporting.** TrueNAS deprecates
   `auth.login_with_api_key` and plans to remove it in 27 or 28. Its replacement,
   `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and
