@@ -112,9 +112,9 @@ _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
 # How often the optional app-upgrade snapshot clean-up may run, how soon it is
 # retried after a failed listing or a capped run, and how many snapshots one run
 # deletes (see TrueNASCoordinator.cleanup_upgrade_snapshots). The time budget
-# (seconds) stops a run from starting further deletions when TrueNAS answers
-# slowly (checked between deletions), so a poll is not held up for long; the
-# rest follows with the hourly retry.
+# (seconds) starts before the listing and stops a run from starting further
+# deletions when TrueNAS answers slowly (checked between deletions), so a poll
+# is not held up for long; the rest follows with the hourly retry.
 _SNAPSHOT_CLEANUP_INTERVAL = timedelta(hours=24)
 _SNAPSHOT_CLEANUP_RETRY = timedelta(hours=1)
 _SNAPSHOT_DELETE_LIMIT = 20
@@ -1939,6 +1939,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if isinstance(raw, bool):  # int(True) would read as one day
             return DEFAULT_SNAPSHOT_RETENTION_DAYS
+        # int() would truncate 1.5 to one day, i.e. delete earlier than configured.
+        if isinstance(raw, float) and not raw.is_integer():
+            return DEFAULT_SNAPSHOT_RETENTION_DAYS
         try:
             days = int(raw)
         except (TypeError, ValueError, OverflowError):
@@ -1959,9 +1962,10 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A completed run is followed by the next one after 24 hours; the
         timestamp is kept in memory, so a restart or reload runs it again.
         When the snapshot list cannot be read, more than
-        ``_SNAPSHOT_DELETE_LIMIT`` snapshots are due, or the deletions use up
-        ``_SNAPSHOT_DELETE_BUDGET`` seconds (no further delete is started
-        after that), the next attempt follows after an hour. A snapshot
+        ``_SNAPSHOT_DELETE_LIMIT`` snapshots are due, or the run (listing and
+        deletions) uses up ``_SNAPSHOT_DELETE_BUDGET`` seconds, loses the
+        connection or sees the retention option change (no further delete is
+        started then), the next attempt follows after an hour. A snapshot
         that cannot be deleted (missing role, a clone depends on it) is logged
         and skipped for the rest of that backlog, then retried with the next
         full run, 24 hours later.
@@ -1978,6 +1982,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # listing, a cancellation or an unexpected error then leaves the
         # clean-up due soon (not on every poll, not only in 24 h).
         self._defer_snapshot_cleanup(now)
+        # The budget covers the listing too: a slow one leaves less time to delete.
+        deadline = time.monotonic() + _SNAPSHOT_DELETE_BUDGET
 
         snapshots = await self.api.query(
             "pool.snapshot.query",
@@ -2016,7 +2022,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _SNAPSHOT_DELETE_LIMIT,
             )
             pending = pending[:_SNAPSHOT_DELETE_LIMIT]
-        failed, finished = await self._delete_upgrade_snapshots(pending, days)
+        failed, finished = await self._delete_upgrade_snapshots(pending, days, deadline)
         self._snapshot_delete_failed.update(failed)
         if capped or not finished:
             return  # a backlog is left: the hourly retry continues
@@ -2024,23 +2030,47 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._snapshot_delete_failed.clear()
         self.last_snapshot_cleanup = now
 
+    def _snapshot_batch_stop_reason(
+        self, days: int, deadline: float, *, first: bool
+    ) -> str | None:
+        """Return why no further snapshot may be deleted now, or None to go on.
+
+        Checked before every deletion, because each one is irreversible and the
+        world can change while the batch runs: the time budget (which started
+        before the listing) may be used up, the user may have saved another
+        retention (the run's cutoff is then out of date), or the connection may
+        be gone (every further call would only try to reconnect). The first
+        deletion of a run ignores the budget, so a slow listing cannot starve
+        the clean-up into an hourly run that never deletes anything.
+        """
+        if not first and time.monotonic() >= deadline:
+            return "time budget used up"
+        if self._snapshot_retention_days() != days:
+            return "retention option changed"
+        if not self.api.connected():
+            return "connection lost"
+        return None
+
     async def _delete_upgrade_snapshots(
-        self, names: list[str], days: int
+        self, names: list[str], days: int, deadline: float
     ) -> tuple[set[str], bool]:
-        """Delete the named snapshots one by one within the time budget.
+        """Delete the named snapshots one by one until ``deadline``.
 
         Returns the names that failed and whether every name was attempted
-        (False when the budget ran out first). A failure of one snapshot,
-        reported or raised, never stops the others.
+        (False when the run had to stop first, see
+        ``_snapshot_batch_stop_reason``). A failure of one snapshot, reported
+        or raised, never stops the others.
         """
         failed: set[str] = set()
-        deadline = time.monotonic() + _SNAPSHOT_DELETE_BUDGET
         for index, name in enumerate(names):
-            if time.monotonic() >= deadline:
+            if reason := self._snapshot_batch_stop_reason(
+                days, deadline, first=index == 0
+            ):
                 _LOGGER.debug(
-                    "TrueNAS %s: snapshot clean-up budget used up, %d snapshot(s) "
+                    "TrueNAS %s: snapshot clean-up stopped (%s), %d snapshot(s) "
                     "left, retrying hourly",
                     self.host,
+                    reason,
                     len(names) - index,
                 )
                 return failed, False

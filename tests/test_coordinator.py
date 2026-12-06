@@ -7091,8 +7091,8 @@ async def test_cleanup_upgrade_snapshots_stops_when_the_time_budget_is_used_up(
     assert [
         r.getMessage() for r in _cleanup_records(caplog) if r.levelno == logging.DEBUG
     ] == [
-        f"TrueNAS {coord.host}: snapshot clean-up budget used up, 2 snapshot(s) "
-        "left, retrying hourly"
+        f"TrueNAS {coord.host}: snapshot clean-up stopped (time budget used up), "
+        "2 snapshot(s) left, retrying hourly"
     ]
 
     # An hour later (TrueNAS no longer lists the deleted one) the rest is done.
@@ -7148,6 +7148,82 @@ async def test_cleanup_upgrade_snapshots_cap_and_budget_defer_once_and_keep_fail
         14, [_snap(n, 30) for n in names], delete_results={names[0]: None}
     )
     _slow_deletes(coord, monkeypatch)
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:1]
+    assert coord._snapshot_delete_failed == {names[0]}
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_budget_includes_a_slow_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A listing that eats the whole budget still allows one delete per run.
+
+    The budget counts the listing, so the rest waits for the hourly retry; the
+    one guaranteed delete keeps a slow TrueNAS from starving the clean-up.
+    """
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(2)]
+    coord = _cleanup_coordinator(14, [_snap(n, 30) for n in names])
+    clock = _slow_deletes(coord, monkeypatch)
+    inner = coord.api.query.side_effect
+
+    async def _query(service: str, params: object = None) -> object:
+        if service == "pool.snapshot.query":
+            clock["now"] += coordinator_module._SNAPSHOT_DELETE_BUDGET + 1
+        return await inner(service, params)
+
+    coord.api.query = AsyncMock(side_effect=_query)
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:1]
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "new_retention", "deleted_count"),
+    [
+        pytest.param("pool.snapshot.query", 60, 0, id="longer-while-listing"),
+        pytest.param("pool.snapshot.query", 0, 0, id="off-while-listing"),
+        pytest.param("pool.snapshot.delete", 60, 1, id="longer-mid-batch"),
+        pytest.param("pool.snapshot.delete", 0, 1, id="off-mid-batch"),
+    ],
+)
+async def test_cleanup_upgrade_snapshots_stops_when_the_retention_changes(
+    trigger: str, new_retention: int, deleted_count: int
+) -> None:
+    """Saving another retention while a run is in flight ends that run: its
+    cutoff came from the old value, and deleting under it is irreversible.
+    """
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(3)]
+    coord = _cleanup_coordinator(14, [_snap(n, 30) for n in names])
+    inner = coord.api.query.side_effect
+
+    async def _query(service: str, params: object = None) -> object:
+        result = await inner(service, params)
+        if service == trigger:
+            coord.config_entry.options = {CONF_SNAPSHOT_RETENTION_DAYS: new_retention}
+        return result
+
+    coord.api.query = AsyncMock(side_effect=_query)
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:deleted_count]
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_stops_when_the_connection_is_lost() -> None:
+    """After a failed delete on a dead connection the rest is deferred instead
+    of every further call trying to reconnect.
+    """
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(3)]
+    coord = _cleanup_coordinator(
+        14, [_snap(n, 30) for n in names], delete_results={names[0]: None}
+    )
+    coord.api.connected = MagicMock(side_effect=[True, False])
 
     await coord.cleanup_upgrade_snapshots()
 
@@ -7271,6 +7347,10 @@ async def test_cleanup_upgrade_snapshots_logs_each_delete_and_failed_delete(
         ("abc", 0),
         (None, 0),
         (float("inf"), 0),
+        # int() would truncate a fractional value to an earlier cutoff.
+        (1.5, 0),
+        ("1.5", 0),
+        (30.0, 30),
         (10**9, 365),
         # bool is an int subclass: a stray True must not mean "one day".
         (True, 0),
