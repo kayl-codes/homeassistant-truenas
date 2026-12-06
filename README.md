@@ -175,6 +175,10 @@ The update dialog also supports Home Assistant's **Backup** option. Enabling it 
 datasets immediately before upgrading. This is not a full application backup: it does not
 include the app configuration, database, or ix-volume data unless those locations are
 configured as host paths. The option has no effect for apps without host-path volumes.
+The snapshots are named `<dataset>@ix-app-upgrade-<app>-<old version>`. Neither the
+integration nor, as far as observed, TrueNAS removes them afterwards, and they grow as the
+data changes. Delete them under *Datasets → Snapshots* (filter `ix-app-upgrade`) once you no
+longer need the rollback point.
 
 If an update fails, TrueNAS can leave the app stopped. The integration then starts the app
 again and shows a persistent notification with the TrueNAS reason. A later successful update
