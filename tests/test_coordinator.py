@@ -6703,6 +6703,37 @@ def test_expired_upgrade_snapshots_handles_real_shapes_and_the_cutoff() -> None:
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(True, id="bool"),  # int(True) == 1 would look ancient
+        pytest.param(False, id="false"),
+        pytest.param(float("inf"), id="infinity"),  # int() raises OverflowError
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(0, id="epoch-zero"),  # not "created in 1970"
+        pytest.param("-1", id="negative"),
+        pytest.param("n/a", id="text"),
+        pytest.param(None, id="null"),
+    ],
+)
+def test_expired_upgrade_snapshots_skips_unusable_creation_times(raw: object) -> None:
+    """A creation time that is not a real number counts as an unknown age."""
+    snapshots = [
+        {
+            "name": "Tank/a@ix-app-upgrade-a-1",
+            "holds": {},
+            "properties": {"creation": {"rawvalue": raw}},
+        },
+        _snap(_OLD_UPGRADE, 20),
+    ]
+    cutoff = datetime.now(UTC).timestamp() - 14 * _DAY_SECONDS
+
+    # The unusable ones are skipped without aborting; the valid one still goes.
+    assert coordinator_module._expired_upgrade_snapshots(snapshots, cutoff) == [
+        _OLD_UPGRADE
+    ]
+
+
+@pytest.mark.parametrize(
     "holds",
     [
         pytest.param(None, id="null"),
@@ -6913,8 +6944,11 @@ async def test_cleanup_upgrade_snapshots_nothing_due_waits_a_full_day(
     assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
 
 
-async def test_cleanup_upgrade_snapshots_caps_deletions_per_run() -> None:
+async def test_cleanup_upgrade_snapshots_caps_deletions_per_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A big backlog is worked off in slices so one poll is never held up."""
+    caplog.set_level(logging.DEBUG, logger=coordinator_module.__name__)
     limit = coordinator_module._SNAPSHOT_DELETE_LIMIT
     names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(limit + 5)]
     served = [_snap(n, 30) for n in names]
@@ -6923,6 +6957,11 @@ async def test_cleanup_upgrade_snapshots_caps_deletions_per_run() -> None:
     await coord.cleanup_upgrade_snapshots()
 
     assert _deleted(coord) == names[:limit]
+    # The hourly continuation leaves a trace in the debug log.
+    assert (
+        f"TrueNAS {coord.host}: {limit + 5} expired app upgrade snapshots, "
+        f"deleting {limit} now, the rest follows hourly"
+    ) in [r.getMessage() for r in _cleanup_records(caplog)]
     # The rest follows in an hour, not after a full day.
     assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
 
@@ -7125,6 +7164,49 @@ async def test_cleanup_upgrade_snapshots_does_not_swallow_cancellation() -> None
         await coord.cleanup_upgrade_snapshots()
 
     assert coord._snapshot_delete_failed == set()
+    # The run stopped partway: it is due again within the hour, not in 24 h.
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_unexpected_listing_error_retries_hourly() -> (
+    None
+):
+    """An error escaping the listing must not make every poll retry it."""
+    coord = _cleanup_coordinator(14, [])
+    coord.api.query = AsyncMock(side_effect=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError):
+        await coord.cleanup_upgrade_snapshots()
+
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_unexpected_error_after_listing_retries_hourly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error escaping the evaluation leaves the clean-up due within the hour."""
+    coord = _cleanup_coordinator(14, [_snap(_OLD_UPGRADE, 20)])
+    monkeypatch.setattr(
+        coordinator_module,
+        "_expired_upgrade_snapshots",
+        MagicMock(side_effect=RuntimeError("boom")),
+    )
+
+    with pytest.raises(RuntimeError):
+        await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == []
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_switching_off_forgets_failed_names() -> None:
+    """Turning the option off and on again starts with a clean slate."""
+    coord = _cleanup_coordinator(0, [_snap(_OLD_UPGRADE, 20)])
+    coord._snapshot_delete_failed.add(_OLD_UPGRADE)
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert coord._snapshot_delete_failed == set()
 
 
 async def test_cleanup_upgrade_snapshots_uses_the_clamped_retention() -> None:
@@ -7186,6 +7268,9 @@ async def test_cleanup_upgrade_snapshots_logs_each_delete_and_failed_delete(
         (None, 0),
         (float("inf"), 0),
         (10**9, 365),
+        # bool is an int subclass: a stray True must not mean "one day".
+        (True, 0),
+        (False, 0),
     ],
 )
 def test_snapshot_retention_days_is_forgiving(raw: object, expected: int) -> None:

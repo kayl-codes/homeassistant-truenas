@@ -126,12 +126,15 @@ def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
     props = snapshot.get("properties")
     creation = props.get("creation") if isinstance(props, Mapping) else None
     raw = creation.get("rawvalue") if isinstance(creation, Mapping) else None
-    if raw is None:
+    # bool is an int subclass: ``True`` would read as "created at epoch 1".
+    if raw is None or isinstance(raw, bool):
         return None
     try:
-        return int(raw)
-    except (TypeError, ValueError):
+        created = int(raw)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # A snapshot cannot predate the epoch: 0 or less is malformed, not ancient.
+    return created if created > 0 else None
 
 
 def _expired_upgrade_snapshots(snapshots: Any, cutoff_epoch: float) -> list[str]:
@@ -1930,6 +1933,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = self.config_entry.options.get(
             CONF_SNAPSHOT_RETENTION_DAYS, DEFAULT_SNAPSHOT_RETENTION_DAYS
         )
+        if isinstance(raw, bool):  # int(True) would read as one day
+            return DEFAULT_SNAPSHOT_RETENTION_DAYS
         try:
             days = int(raw)
         except (TypeError, ValueError, OverflowError):
@@ -1961,9 +1966,14 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = datetime.now(UTC)
         if days <= 0:
             self._snapshot_cleanup_failing = False
+            self._snapshot_delete_failed.clear()
             return
         if now - self.last_snapshot_cleanup < _SNAPSHOT_CLEANUP_INTERVAL:
             return
+        # Due again in an hour unless the run below completes: a failed
+        # listing, a cancellation or an unexpected error then leaves the
+        # clean-up due soon (not on every poll, not only in 24 h).
+        self._defer_snapshot_cleanup(now)
 
         snapshots = await self.api.query(
             "pool.snapshot.query",
@@ -1973,7 +1983,6 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ],
         )
         if not isinstance(snapshots, list):
-            self._defer_snapshot_cleanup(now)
             # query() logs some failures only at debug level (e.g. a key
             # without snapshot roles), so say so once per failing streak.
             if not self._snapshot_cleanup_failing:
@@ -1986,7 +1995,6 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return
         self._snapshot_cleanup_failing = False
-        self.last_snapshot_cleanup = now
 
         cutoff = (now - timedelta(days=days)).timestamp()
         pending = [
@@ -1996,17 +2004,21 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         capped = len(pending) > _SNAPSHOT_DELETE_LIMIT
         if capped:
-            self._defer_snapshot_cleanup(now)
+            _LOGGER.debug(
+                "TrueNAS %s: %d expired app upgrade snapshots, deleting %d now, "
+                "the rest follows hourly",
+                self.host,
+                len(pending),
+                _SNAPSHOT_DELETE_LIMIT,
+            )
             pending = pending[:_SNAPSHOT_DELETE_LIMIT]
         failed, finished = await self._delete_upgrade_snapshots(pending, days)
         self._snapshot_delete_failed.update(failed)
-        if capped:
-            return  # already deferred above
-        if finished:
-            # Full run done: the next one retries every failed snapshot again.
-            self._snapshot_delete_failed.clear()
-        else:
-            self._defer_snapshot_cleanup(now)
+        if capped or not finished:
+            return  # a backlog is left: the hourly retry continues
+        # Full run done: the next one retries every failed snapshot again.
+        self._snapshot_delete_failed.clear()
+        self.last_snapshot_cleanup = now
 
     async def _delete_upgrade_snapshots(
         self, names: list[str], days: int
