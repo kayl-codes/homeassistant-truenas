@@ -129,6 +129,10 @@ def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
     # bool is an int subclass: ``True`` would read as "created at epoch 1".
     if raw is None or isinstance(raw, bool):
         return None
+    # int() would truncate 1.5 to 1; a text value like "1.5" is already rejected
+    # by int(), so a fractional float is held to the same standard.
+    if isinstance(raw, float) and not raw.is_integer():
+        return None
     try:
         created = int(raw)
     except (TypeError, ValueError, OverflowError):

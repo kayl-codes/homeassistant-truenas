@@ -6709,6 +6709,10 @@ def test_expired_upgrade_snapshots_handles_real_shapes_and_the_cutoff() -> None:
         pytest.param(False, id="false"),
         pytest.param(float("inf"), id="infinity"),  # int() raises OverflowError
         pytest.param(float("nan"), id="nan"),
+        # int() would truncate these to an old, deletable epoch.
+        pytest.param(1.5, id="fractional-float"),
+        pytest.param(1_700_000_000.5, id="fractional-recent-float"),
+        pytest.param("1.5", id="fractional-text"),
         pytest.param(0, id="epoch-zero"),  # not "created in 1970"
         pytest.param("-1", id="negative"),
         pytest.param("n/a", id="text"),
