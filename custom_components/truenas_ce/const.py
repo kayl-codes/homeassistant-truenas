@@ -297,6 +297,15 @@ CONF_POLL_INTERVAL = "poll_interval"
 DEFAULT_POLL_INTERVAL = 60
 ALLOWED_POLL_INTERVALS = ["5", "10", "30", "60", "120", "300"]
 
+# Optional clean-up of the ZFS snapshots that app.upgrade creates when the update
+# dialog's Backup switch is on (snapshot_hostpaths). TrueNAS names them
+# "<dataset>@ix-app-upgrade-<app>-<old version>" and, as far as observed, never
+# removes them itself. 0 = off (the default): deleting a snapshot cannot be undone.
+CONF_SNAPSHOT_RETENTION_DAYS = "app_snapshot_retention_days"
+DEFAULT_SNAPSHOT_RETENTION_DAYS = 0
+MAX_SNAPSHOT_RETENTION_DAYS = 365
+APP_UPGRADE_SNAPSHOT_PREFIX = "ix-app-upgrade-"
+
 CONF_BEHAVIORS = "behaviors"
 BEHAVIOR_SKIP_DISABLED_CRONJOBS = "skip_disabled_cronjobs"
 BEHAVIOR_REMOVE_INACTIVE_NIC = "remove_inactive_nic"

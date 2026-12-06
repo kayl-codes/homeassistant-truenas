@@ -31,7 +31,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -44,10 +44,12 @@ from custom_components.truenas_ce.const import (
     CONF_DATASET_PASSPHRASES,
     CONF_MONITORED_GROUPS,
     CONF_POLL_INTERVAL,
+    CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_SYSTEM_ID,
     DEFAULT_CRONJOB_SKIP_DISABLED,
     DEFAULT_DATA_UNIT,
     DEFAULT_HOST,
+    DEFAULT_SNAPSHOT_RETENTION_DAYS,
     DOMAIN,
     ERR_API_KEY_REQUIRED,
     ERR_INVALID_KEY,
@@ -1708,12 +1710,109 @@ async def test_options_flow_updates_entry(hass: HomeAssistant) -> None:
         CONF_DATA_UNIT: "GB",
         CONF_BEHAVIORS: [],
         CONF_MONITORED_GROUPS: [],
+        CONF_SNAPSHOT_RETENTION_DAYS: 14,
     }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], new_options
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == new_options
+
+
+async def test_options_flow_stores_snapshot_retention_as_int(
+    hass: HomeAssistant,
+) -> None:
+    """The NumberSelector submits a float; the stored option must be an int."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(), options={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_POLL_INTERVAL: "30",
+            CONF_DATA_UNIT: "GB",
+            CONF_BEHAVIORS: [],
+            CONF_MONITORED_GROUPS: [],
+            CONF_SNAPSHOT_RETENTION_DAYS: 14.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    stored = result["data"][CONF_SNAPSHOT_RETENTION_DAYS]
+    assert stored == 14
+    assert isinstance(stored, int)
+
+
+async def test_options_flow_snapshot_retention_defaults_to_off(
+    hass: HomeAssistant,
+) -> None:
+    """Deleting snapshots is opt-in: a fresh form must default to 0 (keep)."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(), options={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    defaults = result["data_schema"]({})
+    assert (
+        defaults[CONF_SNAPSHOT_RETENTION_DAYS] == DEFAULT_SNAPSHOT_RETENTION_DAYS == 0
+    )
+
+
+@pytest.mark.parametrize("edge", [0, 365])
+async def test_options_flow_accepts_snapshot_retention_bounds(
+    hass: HomeAssistant, edge: int
+) -> None:
+    """The documented bounds (0 = off, 365 days) themselves are valid."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(), options={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_POLL_INTERVAL: "30",
+            CONF_DATA_UNIT: "GB",
+            CONF_BEHAVIORS: [],
+            CONF_MONITORED_GROUPS: [],
+            CONF_SNAPSHOT_RETENTION_DAYS: edge,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SNAPSHOT_RETENTION_DAYS] == edge
+
+
+@pytest.mark.parametrize("bad", [-1, 366])
+async def test_options_flow_rejects_out_of_range_snapshot_retention(
+    hass: HomeAssistant, bad: int
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=_user_input(), options={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_POLL_INTERVAL: "30",
+                CONF_DATA_UNIT: "GB",
+                CONF_BEHAVIORS: [],
+                CONF_MONITORED_GROUPS: [],
+                CONF_SNAPSHOT_RETENTION_DAYS: bad,
+            },
+        )
+
+
+async def test_options_flow_snapshot_retention_shows_stored_value(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=_user_input(),
+        options={CONF_SNAPSHOT_RETENTION_DAYS: 30},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["data_schema"]({})[CONF_SNAPSHOT_RETENTION_DAYS] == 30
 
 
 async def test_options_flow_defaults_data_unit_from_legacy_data(

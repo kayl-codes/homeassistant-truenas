@@ -108,13 +108,15 @@
                     "poll_interval": "Abrufintervall (Sekunden)",
                     "data_unit": "Einheit der Datengröße",
                     "behaviors": "Verhalten",
-                    "monitored_groups": "Überwachte Gruppen"
+                    "monitored_groups": "Überwachte Gruppen",
+                    "app_snapshot_retention_days": "App-Upgrade-Snapshots löschen nach (Tagen)"
                 },
                 "data_description": {
                     "poll_interval": "Wie oft, in Sekunden, die TrueNAS-Instanz nach aktuellen Daten abgefragt wird.",
                     "data_unit": "Wähle, ob Datengrößen in dezimalen (GB) oder binären (GiB) Einheiten angezeigt werden.",
                     "behaviors": "Wähle aus, welche Verhaltensweisen aktiv sind",
-                    "monitored_groups": "Wähle Gruppen ab, die du nicht nutzt, um die Anzahl der Sensoren zu reduzieren"
+                    "monitored_groups": "Wähle Gruppen ab, die du nicht nutzt, um die Anzahl der Sensoren zu reduzieren",
+                    "app_snapshot_retention_days": "Löscht die Snapshots, die TrueNAS anlegt, wenn du eine App mit aktiviertem Backup-Schalter aktualisierst (Namen ix-app-upgrade-*), sobald sie älter als diese Anzahl Tage sind. 0 behält sie für immer. Gelöschte Snapshots lassen sich nicht wiederherstellen."
                 }
             }
         }

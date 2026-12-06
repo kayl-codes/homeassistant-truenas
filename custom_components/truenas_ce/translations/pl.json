@@ -108,13 +108,15 @@
                     "poll_interval": "Interwał odpytywania (sekundy)",
                     "data_unit": "Jednostka rozmiaru danych",
                     "behaviors": "Zachowanie",
-                    "monitored_groups": "Monitorowane grupy"
+                    "monitored_groups": "Monitorowane grupy",
+                    "app_snapshot_retention_days": "Usuwaj migawki aktualizacji aplikacji po (dniach)"
                 },
                 "data_description": {
                     "poll_interval": "Jak często (w sekundach) odpytywać instancję TrueNAS o zaktualizowane dane.",
                     "data_unit": "Wybierz, czy rozmiary danych mają być wyświetlane w jednostkach dziesiętnych (GB), czy binarnych (GiB).",
                     "behaviors": "Wybierz, które zachowania mają być aktywne",
-                    "monitored_groups": "Odznacz grupy, których nie używasz, aby zmniejszyć liczbę czujników"
+                    "monitored_groups": "Odznacz grupy, których nie używasz, aby zmniejszyć liczbę czujników",
+                    "app_snapshot_retention_days": "Usuwa migawki tworzone przez TrueNAS podczas aktualizacji aplikacji z włączonym przełącznikiem kopii zapasowej (nazwy ix-app-upgrade-*), gdy są starsze niż podana liczba dni. 0 oznacza przechowywanie bez ograniczeń. Usuniętych migawek nie można przywrócić."
                 }
             }
         }

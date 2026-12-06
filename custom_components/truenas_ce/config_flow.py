@@ -43,6 +43,7 @@ from .const import (
     CONF_DATASET_PASSPHRASES,
     CONF_MONITORED_GROUPS,
     CONF_POLL_INTERVAL,
+    CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_SYSTEM_ID,
     DEFAULT_BEHAVIORS,
     DEFAULT_CRONJOB_SKIP_DISABLED,
@@ -51,6 +52,7 @@ from .const import (
     DEFAULT_HOST,
     DEFAULT_MONITORED_GROUPS,
     DEFAULT_POLL_INTERVAL,
+    DEFAULT_SNAPSHOT_RETENTION_DAYS,
     DEFAULT_SSL_VERIFY,
     DOMAIN,
     ERR_API_KEY_REQUIRED,
@@ -72,6 +74,7 @@ from .const import (
     ERR_WS_NOT_SUPPORTED,
     KNOWN_DOMAINS,
     LEGACY_DOMAIN,
+    MAX_SNAPSHOT_RETENTION_DAYS,
     MIGRATION_DONE,
     MONITOR_GROUP_CLOUDSYNC,
     MONITOR_GROUP_CONTAINERS,
@@ -209,6 +212,9 @@ def _options_schema(options: Mapping[str, Any]) -> vol.Schema:
     monitored = options.get(CONF_MONITORED_GROUPS, DEFAULT_MONITORED_GROUPS)
     poll = str(options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
     data_unit = options.get(CONF_DATA_UNIT, DEFAULT_DATA_UNIT)
+    retention = options.get(
+        CONF_SNAPSHOT_RETENTION_DAYS, DEFAULT_SNAPSHOT_RETENTION_DAYS
+    )
 
     behavior_options = [
         selector.SelectOptionDict(
@@ -271,6 +277,17 @@ def _options_schema(options: Mapping[str, Any]) -> vol.Schema:
                 selector.SelectSelectorConfig(
                     options=group_options,
                     multiple=True,
+                )
+            ),
+            vol.Required(
+                CONF_SNAPSHOT_RETENTION_DAYS, default=retention
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=MAX_SNAPSHOT_RETENTION_DAYS,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                    unit_of_measurement="days",
                 )
             ),
         }
@@ -1380,7 +1397,13 @@ class TrueNASOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Show and process the options form."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            data = dict(user_input)
+            if CONF_SNAPSHOT_RETENTION_DAYS in data:
+                # NumberSelector yields a float; store whole days.
+                data[CONF_SNAPSHOT_RETENTION_DAYS] = int(
+                    data[CONF_SNAPSHOT_RETENTION_DAYS]
+                )
+            return self.async_create_entry(data=data)
 
         # A pre-existing entry may still carry CONF_DATA_UNIT only in .data
         # (from before it moved to .options); fall back to it here so the

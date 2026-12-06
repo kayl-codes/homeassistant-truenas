@@ -108,13 +108,15 @@
                     "poll_interval": "Intervalo de sondeo (segundos)",
                     "data_unit": "Unidad de tamaño de datos",
                     "behaviors": "Comportamiento",
-                    "monitored_groups": "Grupos monitorizados"
+                    "monitored_groups": "Grupos monitorizados",
+                    "app_snapshot_retention_days": "Eliminar instantáneas de actualización de apps tras (días)"
                 },
                 "data_description": {
                     "poll_interval": "Con qué frecuencia, en segundos, se consulta la instancia de TrueNAS para obtener datos actualizados.",
                     "data_unit": "Elija si los tamaños de datos se muestran en unidades decimales (GB) o binarias (GiB).",
                     "behaviors": "Seleccione qué comportamientos están activos",
-                    "monitored_groups": "Deseleccione los grupos que no use para reducir el número de sensores"
+                    "monitored_groups": "Deseleccione los grupos que no use para reducir el número de sensores",
+                    "app_snapshot_retention_days": "Elimina las instantáneas que TrueNAS crea al actualizar una app con el interruptor de copia de seguridad activado (nombres ix-app-upgrade-*) cuando superan esta cantidad de días. 0 las conserva para siempre. Las instantáneas eliminadas no se pueden recuperar."
                 }
             }
         }
