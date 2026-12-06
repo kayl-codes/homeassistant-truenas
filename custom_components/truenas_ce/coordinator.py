@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Collection, Hashable, Mapping
 from dataclasses import dataclass, fields, replace
 from dataclasses import field as dataclass_field
@@ -110,10 +111,14 @@ _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
 
 # How often the optional app-upgrade snapshot clean-up may run, how soon it is
 # retried after a failed listing or a capped run, and how many snapshots one run
-# deletes (see TrueNASCoordinator.cleanup_upgrade_snapshots).
+# deletes (see TrueNASCoordinator.cleanup_upgrade_snapshots). The time budget
+# (seconds) stops a run from starting further deletions when TrueNAS answers
+# slowly (checked between deletions), so a poll is not held up for long; the
+# rest follows with the hourly retry.
 _SNAPSHOT_CLEANUP_INTERVAL = timedelta(hours=24)
 _SNAPSHOT_CLEANUP_RETRY = timedelta(hours=1)
 _SNAPSHOT_DELETE_LIMIT = 20
+_SNAPSHOT_DELETE_BUDGET = 30.0
 
 
 def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
@@ -135,13 +140,25 @@ def _expired_upgrade_snapshots(snapshots: Any, cutoff_epoch: float) -> list[str]
     Deliberately strict, because deleting a snapshot cannot be undone: only
     ``<dataset>@ix-app-upgrade-...`` names qualify (re-checked here even though
     the query already filters server-side), snapshots with holds are left to
-    their owner, and one whose age is unknown is never deleted.
+    their owner, and one whose age is unknown is never deleted. The hold
+    information must be present and empty: a snapshot whose ``holds`` key is
+    missing or malformed is treated as possibly held and skipped.
     """
     if not isinstance(snapshots, list):
         return []
     expired: list[str] = []
     for snap in snapshots:
-        if not isinstance(snap, Mapping) or snap.get("holds"):
+        if not isinstance(snap, Mapping):
+            continue
+        holds = snap.get("holds")
+        if not isinstance(holds, Mapping | list | tuple):
+            _LOGGER.debug(
+                "Not deleting app upgrade snapshot %s: hold information is "
+                "missing or malformed",
+                snap.get("name"),
+            )
+            continue
+        if holds:
             continue
         name = snap.get("name")
         if not isinstance(name, str) or "@" not in name:
@@ -1932,9 +1949,10 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         that TrueNAS creates for the update dialog's Backup switch are touched.
         A completed run is followed by the next one after 24 hours; the
         timestamp is kept in memory, so a restart or reload runs it again.
-        When the snapshot list cannot be read, or more than
-        ``_SNAPSHOT_DELETE_LIMIT`` snapshots are due (so a poll is never
-        held up for long), the next attempt follows after an hour. A snapshot
+        When the snapshot list cannot be read, more than
+        ``_SNAPSHOT_DELETE_LIMIT`` snapshots are due, or the deletions use up
+        ``_SNAPSHOT_DELETE_BUDGET`` seconds (no further delete is started
+        after that), the next attempt follows after an hour. A snapshot
         that cannot be deleted (missing role, a clone depends on it) is logged
         and skipped for the rest of that backlog, then retried with the next
         full run, 24 hours later.
@@ -1980,18 +1998,48 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if capped:
             self._defer_snapshot_cleanup(now)
             pending = pending[:_SNAPSHOT_DELETE_LIMIT]
-        self._snapshot_delete_failed.update(
-            await self._delete_upgrade_snapshots(pending, days)
-        )
-        if not capped:
+        failed, finished = await self._delete_upgrade_snapshots(pending, days)
+        self._snapshot_delete_failed.update(failed)
+        if capped:
+            return  # already deferred above
+        if finished:
             # Full run done: the next one retries every failed snapshot again.
             self._snapshot_delete_failed.clear()
+        else:
+            self._defer_snapshot_cleanup(now)
 
-    async def _delete_upgrade_snapshots(self, names: list[str], days: int) -> set[str]:
-        """Delete the named snapshots one by one; return those that failed."""
+    async def _delete_upgrade_snapshots(
+        self, names: list[str], days: int
+    ) -> tuple[set[str], bool]:
+        """Delete the named snapshots one by one within the time budget.
+
+        Returns the names that failed and whether every name was attempted
+        (False when the budget ran out first). A failure of one snapshot,
+        reported or raised, never stops the others.
+        """
         failed: set[str] = set()
-        for name in names:
-            if await self.api.query("pool.snapshot.delete", [name]) is None:
+        deadline = time.monotonic() + _SNAPSHOT_DELETE_BUDGET
+        for index, name in enumerate(names):
+            if time.monotonic() >= deadline:
+                _LOGGER.debug(
+                    "TrueNAS %s: snapshot clean-up budget used up, %d snapshot(s) "
+                    "left, retrying hourly",
+                    self.host,
+                    len(names) - index,
+                )
+                return failed, False
+            try:
+                result = await self.api.query("pool.snapshot.delete", [name])
+            except Exception:
+                failed.add(name)
+                _LOGGER.warning(
+                    "TrueNAS %s failed deleting app upgrade snapshot %s",
+                    self.host,
+                    name,
+                    exc_info=True,
+                )
+                continue
+            if result is None:
                 failed.add(name)
                 _LOGGER.warning(
                     "TrueNAS %s could not delete app upgrade snapshot %s: %s",
@@ -2006,7 +2054,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     name,
                     days,
                 )
-        return failed
+        return failed, True
 
     # ---------------------------
     #   get_updatecheck
