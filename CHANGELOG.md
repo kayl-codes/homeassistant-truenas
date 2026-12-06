@@ -72,8 +72,10 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   new ones are created, so they get the plain entity id. Nothing is removed while TrueNAS reports
   no objects of that kind at all or a query fails, and the diagnostic buttons are never touched.
   Entity ids that already carry a `_2` suffix are not renamed; rename them by hand once the old
-  entries are gone. Checked on a live Home Assistant instance for a normal start; the re-import
-  itself is covered by automated tests only. (#252, #254)
+  entries are gone. A button whose old entry is removed is registered again under the current
+  naming scheme, so its entity id can differ from the old one. Checked on a live Home Assistant
+  instance by giving a pool's scrub task a new id (deleted and recreated with the same settings);
+  not yet verified against a real pool export and import. (#252, #254)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 
