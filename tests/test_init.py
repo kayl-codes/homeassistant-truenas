@@ -8,6 +8,7 @@ entries are stood in with ``MagicMock``/``SimpleNamespace``.
 
 from __future__ import annotations
 
+import importlib
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -52,6 +53,7 @@ from custom_components.truenas_ce.const import (
     CONF_DATASET_PASSPHRASES,
     DOMAIN,
     MONITOR_GROUP_VMS,
+    PLATFORMS,
     SERVICE_ALERT_PROPERTIES,
     SERVICE_ALERT_UUID,
     SERVICE_PASSPHRASE_DATASET_PATH,
@@ -1905,22 +1907,15 @@ def _orphan_ids(
 
 
 def test_all_descriptions_cover_every_platform_module() -> None:
-    """Every platform's SENSOR_TYPES takes part in the orphan cleanup (#252)."""
-    from custom_components.truenas_ce import (
-        binary_sensor_types,
-        button_types,
-        sensor_types,
-        switch_types,
-        update_types,
-    )
+    """Every platform's SENSOR_TYPES takes part in the orphan cleanup (#252).
 
-    for module in (
-        binary_sensor_types,
-        button_types,
-        sensor_types,
-        switch_types,
-        update_types,
-    ):
+    The modules come from ``PLATFORMS``, so a platform added later is covered
+    without touching this test.
+    """
+    for platform in PLATFORMS:
+        module = importlib.import_module(
+            f"custom_components.truenas_ce.{platform.value}_types"
+        )
         missing = [
             desc.key
             for desc in module.SENSOR_TYPES
