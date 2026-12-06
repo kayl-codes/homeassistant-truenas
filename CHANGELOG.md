@@ -64,6 +64,16 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   to *Reconfigure* instead of an unexpected error. A bracketed IPv6 address with a port, such as
   `[fe80::1]:8443`, keeps working, a rejected candidate no longer aborts discovery, and the log
   line for a rejected host leaves out any `user:password@` part. (#247)
+- **Stale buttons of vanished objects are cleaned up.** After a pool was exported and
+  re-imported, TrueNAS gave its scrub a new task id. The buttons of the old task (for example
+  **Run scrub**) stayed in Home Assistant's entity registry, so the new buttons got entity ids
+  with a `_2` suffix. The orphaned-entity cleanup now includes the button platform: on the first
+  poll after the update, buttons whose object TrueNAS no longer reports are removed before the
+  new ones are created, so they get the plain entity id. Nothing is removed while TrueNAS reports
+  no objects of that kind at all or a query fails, and the diagnostic buttons are never touched.
+  Entity ids that already carry a `_2` suffix are not renamed; rename them by hand once the old
+  entries are gone. Checked on a live Home Assistant instance for a normal start; the re-import
+  itself is covered by automated tests only. (#252, #254)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 
