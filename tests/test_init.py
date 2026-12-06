@@ -8,6 +8,7 @@ entries are stood in with ``MagicMock``/``SimpleNamespace``.
 
 from __future__ import annotations
 
+import importlib
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -52,11 +53,13 @@ from custom_components.truenas_ce.const import (
     CONF_DATASET_PASSPHRASES,
     DOMAIN,
     MONITOR_GROUP_VMS,
+    PLATFORMS,
     SERVICE_ALERT_PROPERTIES,
     SERVICE_ALERT_UUID,
     SERVICE_PASSPHRASE_DATASET_PATH,
 )
 from custom_components.truenas_ce.coordinator import TrueNASData
+from custom_components.truenas_ce.entity import format_unique_id
 from custom_components.truenas_ce.helper import GB_SCALED_UNITS
 from custom_components.truenas_ce.sensor_types import (
     SENSOR_TYPES,
@@ -1875,3 +1878,114 @@ async def test_async_unload_entry_handles_missing_coordinator() -> None:
         result = await async_unload_entry(hass, entry)
 
     assert result is True
+
+
+# ---------------------------
+#   Button orphan cleanup (#252)
+# ---------------------------
+_SCRUB_KEYS = ("scrub_run", "scrub_pause", "scrub_resume", "scrub_stop")
+
+
+def _mock_coordinator(data: dict[str, Any]) -> MagicMock:
+    coordinator = MagicMock()
+    coordinator.config_entry.options = {}
+    coordinator.data = data
+    coordinator.get_known_app_names.return_value = set()
+    return coordinator
+
+
+def _orphan_ids(
+    registered: set[str], active: set[str], live_bases: set[str]
+) -> set[str]:
+    """Mirror the removal rule of ``_cleanup_orphaned_entities``."""
+    return {
+        uid
+        for uid in registered
+        if uid not in active
+        and any(uid == base or uid.startswith(f"{base}-") for base in live_bases)
+    }
+
+
+def test_all_descriptions_cover_every_platform_module() -> None:
+    """Every platform's SENSOR_TYPES takes part in the orphan cleanup (#252).
+
+    The modules come from ``PLATFORMS``, so a platform added later is covered
+    without touching this test.
+    """
+    for platform in PLATFORMS:
+        module = importlib.import_module(
+            f"custom_components.truenas_ce.{platform.value}_types"
+        )
+        missing = [
+            desc.key
+            for desc in module.SENSOR_TYPES
+            if desc not in init_module._ALL_DESCRIPTIONS
+        ]
+        assert not missing, f"{module.__name__} not in _ALL_DESCRIPTIONS: {missing}"
+
+
+def test_reimported_pool_scrub_buttons_are_orphans_of_the_old_task() -> None:
+    """A pool re-import brings a new scrub task id; the old task's buttons go (#252)."""
+    old_ids = {
+        format_unique_id("TrueNAS", key, task_id)
+        for key in _SCRUB_KEYS
+        for task_id in ("4", "7")
+    }
+    new_ids = {format_unique_id("TrueNAS", key, "9") for key in _SCRUB_KEYS}
+    # Task 3 belongs to the pool that stays; task 9 is the re-imported pool.
+    other_ids = {format_unique_id("TrueNAS", key, "3") for key in _SCRUB_KEYS}
+    coordinator = _mock_coordinator(
+        {
+            "scrub": {
+                "3": {"id": 3, "pool_name": "tank"},
+                "9": {"id": 9, "pool_name": "backup"},
+            }
+        }
+    )
+
+    active, live_bases = _collect_active_unique_ids("TrueNAS", coordinator)
+
+    assert new_ids | other_ids <= active
+    assert not old_ids & active
+    registered = old_ids | new_ids | other_ids
+    assert _orphan_ids(registered, active, live_bases) == old_ids
+
+
+def test_exported_pool_buttons_are_orphans_while_another_task_remains() -> None:
+    """Export removes the task; its buttons must be reported as orphans (#252)."""
+    exported = {format_unique_id("TrueNAS", key, "9") for key in _SCRUB_KEYS}
+    kept = {format_unique_id("TrueNAS", key, "3") for key in _SCRUB_KEYS}
+    coordinator = _mock_coordinator({"scrub": {"3": {"id": 3, "pool_name": "tank"}}})
+
+    active, live_bases = _collect_active_unique_ids("TrueNAS", coordinator)
+
+    assert _orphan_ids(exported | kept, active, live_bases) == exported
+
+
+def test_empty_scrub_domain_keeps_buttons_until_next_task_appears() -> None:
+    """No scrub task at all is treated like an empty fetch: nothing is removed.
+
+    The leftovers disappear with the next poll that holds a scrub task, i.e. at
+    the latest when the pool is imported again (#252).
+    """
+    stale = {format_unique_id("TrueNAS", key, "4") for key in _SCRUB_KEYS}
+    empty = _mock_coordinator({"scrub": {}})
+    active, live_bases = _collect_active_unique_ids("TrueNAS", empty)
+    assert _orphan_ids(stale, active, live_bases) == set()
+
+    reimported = _mock_coordinator({"scrub": {"9": {"id": 9, "pool_name": "backup"}}})
+    active, live_bases = _collect_active_unique_ids("TrueNAS", reimported)
+    assert _orphan_ids(stale, active, live_bases) == stale
+
+
+def test_diagnostic_buttons_are_never_orphans() -> None:
+    """The directly added buttons are not descriptions and must survive cleanup."""
+    direct = {
+        format_unique_id("TrueNAS", key)
+        for key in ("statistics_cleanup", "system_refresh", "migration_rollback")
+    }
+    coordinator = _mock_coordinator({"scrub": {"3": {"id": 3, "pool_name": "tank"}}})
+
+    active, live_bases = _collect_active_unique_ids("TrueNAS", coordinator)
+
+    assert _orphan_ids(direct, active, live_bases) == set()

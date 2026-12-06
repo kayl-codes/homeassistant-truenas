@@ -960,6 +960,57 @@ async def test_cleanup_keeps_entities_when_dynamic_domain_is_empty(
     assert ent_reg.async_get(app_entity.entity_id) is not None
 
 
+@pytest.mark.parametrize(
+    "disabled_by", [None, er.RegistryEntryDisabler.INTEGRATION], ids=["on", "off"]
+)
+async def test_cleanup_removes_buttons_of_a_vanished_scrub_task(
+    hass: HomeAssistant, disabled_by: er.RegistryEntryDisabler | None
+) -> None:
+    """Buttons of an exported pool's scrub task go, enabled or not (#252).
+
+    A re-imported pool gets a new scrub task id, hence new button unique_ids.
+    The old task's registry entries (disabled when "enable newly added
+    entities" is off) used to stay and push the new entity_ids to ``_2``.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "TrueNAS", CONF_SYSTEM_ID: "system-guid"}
+    )
+    entry.add_to_hass(hass)
+    coordinator = SimpleNamespace(
+        last_update_success=True,
+        system_device_id=None,
+        config_entry=entry,
+        data={"scrub": {"3": {"id": 3, "pool_name": "tank"}}},
+        get_known_app_names=set,
+    )
+    ent_reg = er.async_get(hass)
+
+    def _button(key: str, task_id: str | None, **kwargs: Any) -> er.RegistryEntry:
+        uid = format_unique_id("system-guid", key, task_id)
+        return ent_reg.async_get_or_create(
+            "button", DOMAIN, uid, config_entry=entry, **kwargs
+        )
+
+    stale = _button(
+        "scrub_run",
+        "4",
+        disabled_by=disabled_by,
+        suggested_object_id="tank_scrub_run",
+    )
+    kept = _button("scrub_run", "3", suggested_object_id="other_scrub_run")
+    refresh = _button("system_refresh", None)
+    assert stale.entity_id == "button.tank_scrub_run"
+
+    _cleanup_orphaned_entities(hass, entry, coordinator)
+
+    assert ent_reg.async_get(stale.entity_id) is None
+    assert ent_reg.async_get(kept.entity_id) is not None
+    assert ent_reg.async_get(refresh.entity_id) is not None
+    # The symptom of #252: the re-imported pool's new button gets the free id.
+    reimported = _button("scrub_run", "9", suggested_object_id="tank_scrub_run")
+    assert reimported.entity_id == "button.tank_scrub_run"
+
+
 # ---------------------------
 #   async_add_entities (via a real platform-setup pass)
 # ---------------------------

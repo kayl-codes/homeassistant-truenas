@@ -22,6 +22,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import SECRET_SCRUB_FILTER
 from .binary_sensor_types import SENSOR_TYPES as BINARY_SENSOR_TYPES
+from .button_types import SENSOR_TYPES as BUTTON_SENSOR_TYPES
 from .const import (
     BEHAVIOR_REMOVE_INACTIVE_NIC,
     CONF_BEHAVIORS,
@@ -91,6 +92,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _ALL_DESCRIPTIONS = (
     *SENSOR_TYPES,
     *BINARY_SENSOR_TYPES,
+    *BUTTON_SENSOR_TYPES,
     *SWITCH_SENSOR_TYPES,
     *UPDATE_SENSOR_TYPES,
 )
