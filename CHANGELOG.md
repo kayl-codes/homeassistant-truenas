@@ -33,11 +33,13 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and
   reauthentication forms get an optional **Username** field. Existing entries need no action:
   on their next login the integration looks the owner up, stores it and logs in with
-  `auth.login_ex`; if the lookup fails, a warning asks you to enter the name under
-  *Reconfigure*. Clearing the field looks it up again. A wrong name fails the login like a wrong
-  key, and the login error texts now name both. The username is redacted in diagnostics.
+  `auth.login_ex`; if the lookup fails, a log warning and a notice under **Repairs** ask you to
+  enter the name under *Reconfigure*. The notice disappears once the username is known, and when
+  the entry is removed. Clearing the field looks it up again. A wrong name fails the login like a
+  wrong key, and the login error texts now name both. The username is redacted in diagnostics.
   Checked against TrueNAS 25.10.8; not yet verified against a real TrueNAS without the old login
-  method, or with an Active Directory or LDAP user. (#242, #248)
+  method, or with an Active Directory or LDAP user. The Repairs notice is covered by automated
+  tests only. (#242, #248, #256)
 - **Resilvering sensors and scan time remaining.** Each pool gets five read-only diagnostic
   sensors for a resilver (**Resilvering started**, **Resilvering finished**, **Resilvering
   state**, **Resilvering progress** and **Resilvering time remaining**) and a **Scrub time
