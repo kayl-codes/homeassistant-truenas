@@ -6872,6 +6872,16 @@ def _next_attempt_in(coord: TrueNASCoordinator) -> timedelta:
     )
 
 
+def _assert_waits_a_full_day(coord: TrueNASCoordinator) -> None:
+    """A completed run was stamped just now, so the next one is ~24 h away.
+
+    Bounded on both sides: a stamp left at its initial 1970 value is far below
+    the lower bound, one scheduled further out than a day is above the upper.
+    """
+    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    assert _next_attempt_in(coord) <= timedelta(hours=24)
+
+
 def _cleanup_records(
     caplog: pytest.LogCaptureFixture,
 ) -> list[logging.LogRecord]:
@@ -6945,7 +6955,7 @@ async def test_cleanup_upgrade_snapshots_nothing_due_waits_a_full_day(
     await coord.cleanup_upgrade_snapshots()
 
     assert _deleted(coord) == []
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
 
 async def test_cleanup_upgrade_snapshots_caps_deletions_per_run(
@@ -6976,7 +6986,7 @@ async def test_cleanup_upgrade_snapshots_caps_deletions_per_run(
     coord.api.query.reset_mock()
     await coord.cleanup_upgrade_snapshots()
     assert _deleted(coord) == names[limit:]
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
 
 async def test_cleanup_upgrade_snapshots_exactly_the_cap_is_a_full_run() -> None:
@@ -6988,7 +6998,7 @@ async def test_cleanup_upgrade_snapshots_exactly_the_cap_is_a_full_run() -> None
     await coord.cleanup_upgrade_snapshots()
 
     assert _deleted(coord) == names
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
 
 async def test_cleanup_upgrade_snapshots_failed_deletes_do_not_block_backlog() -> None:
@@ -7011,7 +7021,7 @@ async def test_cleanup_upgrade_snapshots_failed_deletes_do_not_block_backlog() -
     coord.api.query.reset_mock()
     await coord.cleanup_upgrade_snapshots()
     assert _deleted(coord) == names[limit:]
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
     # The next full run tries the stuck ones again.
     coord.last_snapshot_cleanup -= timedelta(hours=25)
@@ -7043,7 +7053,7 @@ async def test_cleanup_upgrade_snapshots_raising_delete_does_not_stop_the_rest(
     assert warnings[0].exc_info is not None
     assert warnings[0].exc_info[0] is RuntimeError
     # The run itself was complete: next attempt in a day, failure forgotten.
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
     assert coord._snapshot_delete_failed == set()
 
 
@@ -7102,7 +7112,7 @@ async def test_cleanup_upgrade_snapshots_stops_when_the_time_budget_is_used_up(
     coord.api.query.reset_mock()
     await coord.cleanup_upgrade_snapshots()
     assert _deleted(coord) == names[1:]
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
 
 @pytest.mark.parametrize(
@@ -7228,6 +7238,109 @@ async def test_cleanup_upgrade_snapshots_stops_when_the_connection_is_lost() -> 
     await coord.cleanup_upgrade_snapshots()
 
     assert _deleted(coord) == names[:1]
+    # The failure came from the dead connection, not from the snapshot.
+    assert coord._snapshot_delete_failed == set()
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_last_delete_on_a_lost_connection_retries() -> (
+    None
+):
+    """A delete of the last (or only) name that loses the connection leaves no
+    later check to catch it: the run must still count as unfinished, so the
+    snapshot is retried within the hour and not marked as undeletable.
+    """
+    coord = _cleanup_coordinator(
+        14, [_snap(_OLD_UPGRADE, 20)], delete_results={_OLD_UPGRADE: None}
+    )
+    coord.api.connected = MagicMock(side_effect=[True, False])
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == [_OLD_UPGRADE]
+    assert coord._snapshot_delete_failed == set()
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_raised_delete_on_lost_connection_retries() -> (
+    None
+):
+    """Same for a delete that raises while the connection drops."""
+    coord = _cleanup_coordinator(
+        14, [_snap(_OLD_UPGRADE, 20)], delete_results={_OLD_UPGRADE: OSError("gone")}
+    )
+    coord.api.connected = MagicMock(side_effect=[True, False])
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == [_OLD_UPGRADE]
+    assert coord._snapshot_delete_failed == set()
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_retries_delete_lost_with_connection() -> None:
+    """The retry is the point of not marking the name failed: once the
+    connection is back, the next run deletes it.
+    """
+    results: dict[str, object] = {_OLD_UPGRADE: None}
+    coord = _cleanup_coordinator(14, [_snap(_OLD_UPGRADE, 20)], delete_results=results)
+    coord.api.connected = MagicMock(side_effect=[True, False])
+    await coord.cleanup_upgrade_snapshots()
+
+    results.clear()  # the delete works now
+    coord.api.connected = MagicMock(return_value=True)
+    coord.last_snapshot_cleanup -= timedelta(hours=2)
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == [_OLD_UPGRADE, _OLD_UPGRADE]
+    _assert_waits_a_full_day(coord)
+
+
+async def test_cleanup_upgrade_snapshots_connection_lost_after_the_last_delete() -> (
+    None
+):
+    """Only a failed delete is blamed on a dead connection: when the last one
+    succeeded, the run is complete and the next one a day away.
+    """
+    coord = _cleanup_coordinator(14, [_snap(_OLD_UPGRADE, 20)])
+    coord.api.connected = MagicMock(side_effect=[True, False])
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == [_OLD_UPGRADE]
+    assert coord._snapshot_delete_failed == set()
+    _assert_waits_a_full_day(coord)
+
+
+async def test_cleanup_upgrade_snapshots_connection_lost_between_two_deletes() -> None:
+    """A lost connection after a successful delete stops before the next one."""
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(3)]
+    coord = _cleanup_coordinator(14, [_snap(n, 30) for n in names])
+    coord.api.connected = MagicMock(side_effect=[True, False])
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:1]
+    assert coord._snapshot_delete_failed == set()
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
+async def test_cleanup_upgrade_snapshots_keeps_earlier_failures_on_lost_conn() -> None:
+    """A real failure before the connection dropped stays marked; only the
+    delete that died with the connection is left out.
+    """
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(3)]
+    coord = _cleanup_coordinator(
+        14,
+        [_snap(n, 30) for n in names],
+        delete_results={names[0]: None, names[1]: None},
+    )
+    # stop check + failure check for name 0, then the same pair for name 1
+    coord.api.connected = MagicMock(side_effect=[True, True, True, False])
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:2]
     assert coord._snapshot_delete_failed == {names[0]}
     assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
 
@@ -7333,7 +7446,7 @@ async def test_cleanup_upgrade_snapshots_logs_each_delete_and_failed_delete(
         ),
     ]
     # A full run completed: the next one is a day away.
-    assert timedelta(hours=23, minutes=59) < _next_attempt_in(coord)
+    _assert_waits_a_full_day(coord)
 
 
 @pytest.mark.parametrize(

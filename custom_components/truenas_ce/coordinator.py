@@ -2060,8 +2060,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Returns the names that failed and whether every name was attempted
         (False when the run had to stop first, see
-        ``_snapshot_batch_stop_reason``). A failure of one snapshot, reported
-        or raised, never stops the others.
+        ``_snapshot_batch_stop_reason``, or when a failed delete left the
+        connection lost). A failure of one snapshot, reported or raised, never
+        stops the others.
         """
         failed: set[str] = set()
         for index, name in enumerate(names):
@@ -2076,33 +2077,49 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     len(names) - index,
                 )
                 return failed, False
-            try:
-                result = await self.api.query("pool.snapshot.delete", [name])
-            except Exception:
-                failed.add(name)
-                _LOGGER.warning(
-                    "TrueNAS %s failed deleting app upgrade snapshot %s",
-                    self.host,
-                    name,
-                    exc_info=True,
-                )
+            if await self._delete_upgrade_snapshot(name, days):
                 continue
-            if result is None:
-                failed.add(name)
-                _LOGGER.warning(
-                    "TrueNAS %s could not delete app upgrade snapshot %s: %s",
+            if not self.api.connected():
+                # A delete that failed on a dead connection says nothing about
+                # the snapshot: it is not marked failed, and the run counts as
+                # unfinished (also for the last name, which no later check
+                # would catch), so the hourly retry tries it again.
+                _LOGGER.debug(
+                    "TrueNAS %s: snapshot clean-up stopped (connection lost), "
+                    "retrying hourly",
                     self.host,
-                    name,
-                    self.api.error or "unknown error",
                 )
-            else:
-                _LOGGER.info(
-                    "TrueNAS %s deleted app upgrade snapshot %s (older than %d day(s))",
-                    self.host,
-                    name,
-                    days,
-                )
+                return failed, False
+            failed.add(name)
         return failed, True
+
+    async def _delete_upgrade_snapshot(self, name: str, days: int) -> bool:
+        """Delete one snapshot, log the outcome and return whether it is gone."""
+        try:
+            result = await self.api.query("pool.snapshot.delete", [name])
+        except Exception:
+            _LOGGER.warning(
+                "TrueNAS %s failed deleting app upgrade snapshot %s",
+                self.host,
+                name,
+                exc_info=True,
+            )
+            return False
+        if result is None:
+            _LOGGER.warning(
+                "TrueNAS %s could not delete app upgrade snapshot %s: %s",
+                self.host,
+                name,
+                self.api.error or "unknown error",
+            )
+            return False
+        _LOGGER.info(
+            "TrueNAS %s deleted app upgrade snapshot %s (older than %d day(s))",
+            self.host,
+            name,
+            days,
+        )
+        return True
 
     # ---------------------------
     #   get_updatecheck
