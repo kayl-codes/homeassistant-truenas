@@ -870,6 +870,12 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Set while the last login left the API key's owner unknown; see
         # _store_learned_username.
         self._username_unknown = False
+        # Reconfigure may have saved a username while the reloaded entry cannot
+        # connect, so withdrawing the notice must not wait for a login.
+        if config_entry.data.get(CONF_USERNAME):
+            ir.async_delete_issue(
+                hass, DOMAIN, username_issue_id(config_entry.entry_id)
+            )
 
         # Orphaned recorder statistic_ids (no live entity) detected each poll.
         self.orphaned_statistics: list[str] = []
@@ -1027,6 +1033,16 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self._username_unknown = False
 
+    def _pick_up_learned_username(self) -> None:
+        """Store an owner learned by a login the coordinator did not see.
+
+        api.query() reconnects on its own, so a login that learned the owner may
+        never have passed _store_learned_username. Storing it needs no
+        connection: the one that learned it may be gone again.
+        """
+        if self._username_unknown and self.api.username:
+            self._store_learned_username()
+
     def _issue_entry_kwargs(self) -> dict[str, Any]:
         """Tie a Repairs issue to this entry where Home Assistant supports it."""
         if _ISSUE_SUPPORTS_CONFIG_ENTRY_ID:
@@ -1058,11 +1074,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         instead -- that path is rare enough not to warrant its own
         bookkeeping here.
         """
-        # api.query() reconnects on its own, so a login that learned the owner
-        # may never have passed the call after connect() below. Storing it needs
-        # no connection: the one that learned it may be gone again.
-        if self._username_unknown and self.api.username:
-            self._store_learned_username()
+        self._pick_up_learned_username()
 
         if self.api.connected():
             self._note_connection_recovered()

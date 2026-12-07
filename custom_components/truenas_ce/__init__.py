@@ -826,7 +826,8 @@ async def async_unload_entry(
 # ---------------------------
 #   async_remove_entry
 # ---------------------------
-async def async_remove_entry(
+# S7503 false positive: Home Assistant awaits this hook, so it must be async.
+async def async_remove_entry(  # NOSONAR
     hass: HomeAssistant, config_entry: TrueNASConfigEntry
 ) -> None:
     """Withdraw the entry's Repairs issue that nothing else would clear.

@@ -1957,11 +1957,35 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
         ),
         patch.object(coordinator_module, "TrueNASAPI") as api_cls,
         patch.object(coordinator_module, "TrueNASState"),
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        coord = TrueNASCoordinator(SimpleNamespace(data={}), entry)
+        hass = SimpleNamespace(data={})
+        coord = TrueNASCoordinator(hass, entry)
 
     assert api_cls.call_args.kwargs["username"] == "admin"
     assert coord._username_unknown is False
+    # Withdrawn at setup already: TrueNAS may be unreachable after Reconfigure.
+    delete_mock.assert_called_once_with(hass, DOMAIN, "username_unknown_entry1")
+
+
+@pytest.mark.parametrize("stored", [{}, {CONF_USERNAME: ""}])
+def test_init_keeps_the_username_issue_without_a_stored_username(
+    stored: dict[str, str],
+) -> None:
+    entry = _config_entry_stub()
+    entry.options = {}
+    entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True, **stored}
+    with (
+        patch.object(
+            coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
+        ),
+        patch.object(coordinator_module, "TrueNASAPI"),
+        patch.object(coordinator_module, "TrueNASState"),
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        TrueNASCoordinator(SimpleNamespace(data={}), entry)
+
+    delete_mock.assert_not_called()
 
 
 def test_store_learned_username_warns_when_the_login_learned_nothing(
@@ -2076,7 +2100,10 @@ async def test_username_learned_by_a_reconnect_elsewhere_is_picked_up(
 
     create_mock.assert_called_once()
     delete_mock.assert_called_once_with(coord.hass, DOMAIN, "username_unknown_entry1")
-    coord.hass.config_entries.async_update_entry.assert_called_once()
+    coord.hass.config_entries.async_update_entry.assert_called_once_with(
+        coord.config_entry,
+        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+    )
 
 
 def test_username_issue_has_its_texts() -> None:
