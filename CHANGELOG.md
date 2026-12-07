@@ -26,7 +26,8 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   every 24 hours while Home Assistant is running (and again after a restart or reload), only
   touches names that start with `ix-app-upgrade-` after the `@`, skips snapshots with a hold or
   an unknown age, deletes at most 20 per run and logs every deletion. If the snapshots cannot
-  be listed or deleted, a warning is logged. Checked against TrueNAS 25.10 with a throwaway
+  be listed or deleted, a warning is logged. The clean-up runs in the background, so a slow
+  TrueNAS does not delay the entity updates. Checked against TrueNAS 25.10 with a throwaway
   snapshot; not yet verified over a full retention period. (#255)
 - **Username field and a login that TrueNAS keeps supporting.** TrueNAS deprecates
   `auth.login_with_api_key` and plans to remove it in 27 or 28. Its replacement,

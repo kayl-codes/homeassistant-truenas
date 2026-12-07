@@ -1801,7 +1801,9 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
     entry = _config_entry(entry_id="e1")
 
+    calls: list[str] = []
     coordinator = SimpleNamespace(
+        stop_snapshot_cleanup=AsyncMock(side_effect=lambda: calls.append("cleanup")),
         stop_app_stats=AsyncMock(),
         stop_alerts=AsyncMock(),
         stop_service_push=AsyncMock(),
@@ -1812,7 +1814,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
         stop_vm_push=AsyncMock(),
         stop_container_push=AsyncMock(),
         stop_app_push=AsyncMock(),
-        api=SimpleNamespace(close=AsyncMock()),
+        api=SimpleNamespace(close=AsyncMock(side_effect=lambda: calls.append("close"))),
     )
     entry.runtime_data = coordinator
 
@@ -1820,6 +1822,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
         result = await async_unload_entry(hass, entry)
 
     assert result is True
+    assert calls == ["cleanup", "close"]  # no deletion on a closing connection
     coordinator.stop_app_stats.assert_awaited_once()
     coordinator.stop_alerts.assert_awaited_once()
     coordinator.stop_service_push.assert_awaited_once()

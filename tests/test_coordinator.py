@@ -107,6 +107,8 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord.last_snapshot_cleanup = datetime(1970, 1, 1, tzinfo=UTC)
     coord._snapshot_cleanup_failing = False
     coord._snapshot_delete_failed = set()
+    coord._snapshot_cleanup_task = None
+    coord._snapshot_cleanup_stopped = False
     coord.host = "truenas.local"
     coord._api_key = "test-api-key"
     coord._version = None
@@ -135,6 +137,10 @@ def _bare_coordinator() -> TrueNASCoordinator:
             CONF_VERIFY_SSL: True,
         },
         options={},
+        # Eager like Home Assistant's own: runs up to its first suspension.
+        async_create_background_task=lambda hass, coro, name: (
+            asyncio.eager_task_factory(asyncio.get_running_loop(), coro)
+        ),
     )
     return coord
 
@@ -3266,6 +3272,148 @@ async def test_async_update_data_swallows_snapshot_cleanup_exceptions() -> None:
 
     assert result is coord.ds
     coord.cleanup_upgrade_snapshots.assert_awaited_once()
+    assert coord._snapshot_cleanup_task is not None
+    assert await coord._snapshot_cleanup_task is False  # logged by _run_job
+
+
+def _hanging_cleanup_coordinator() -> tuple[TrueNASCoordinator, AsyncMock]:
+    """Pollable coordinator whose snapshot clean-up never returns."""
+    coord = _bare_coordinator()
+    coord.api = MagicMock()
+    coord.api.connected = MagicMock(return_value=True)
+    coord._async_ensure_connected = AsyncMock()
+    coord.async_detect_orphaned_statistics = AsyncMock()
+    coord._async_update_legacy_entry_issue = AsyncMock()
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+    coord.last_updatecheck_update = datetime.now(UTC)
+    _stub_all_jobs(coord)
+
+    async def _hang() -> None:
+        await asyncio.Event().wait()
+
+    cleanup = AsyncMock(side_effect=_hang)
+    cleanup.__name__ = "cleanup_upgrade_snapshots"
+    coord.cleanup_upgrade_snapshots = cleanup
+    coord.ds = {"system_info": {"hostname": "truenas"}}
+    return coord, cleanup
+
+
+async def test_async_update_data_does_not_wait_for_the_snapshot_cleanup() -> None:
+    """A hanging clean-up delays no poll, and no second one is started."""
+    coord, cleanup = _hanging_cleanup_coordinator()
+
+    try:
+        async with asyncio.timeout(5):
+            assert await coord._async_update_data() is coord.ds
+            first = coord._snapshot_cleanup_task
+            assert await coord._async_update_data() is coord.ds
+
+        assert first is not None
+        assert not first.done()
+        assert coord._snapshot_cleanup_task is first
+        cleanup.assert_awaited_once()
+    finally:
+        await coord.stop_snapshot_cleanup()
+
+
+async def test_async_update_data_starts_a_new_cleanup_after_the_last_ended() -> None:
+    coord, _ = _hanging_cleanup_coordinator()
+    cleanup = AsyncMock()
+    cleanup.__name__ = "cleanup_upgrade_snapshots"
+    coord.cleanup_upgrade_snapshots = cleanup
+
+    await coord._async_update_data()
+    await coord._async_update_data()
+
+    assert cleanup.await_count == 2
+
+
+async def test_async_update_data_starts_cleanup_despite_a_statistics_error() -> None:
+    """An error in the statistics check must not starve the clean-up."""
+    coord, cleanup = _hanging_cleanup_coordinator()
+    coord.async_detect_orphaned_statistics = AsyncMock(side_effect=RuntimeError)
+
+    try:
+        with pytest.raises(RuntimeError):
+            await coord._async_update_data()
+
+        cleanup.assert_awaited_once()
+    finally:
+        await coord.stop_snapshot_cleanup()
+
+
+async def test_stop_snapshot_cleanup_cancels_and_blocks_further_runs() -> None:
+    coord, cleanup = _hanging_cleanup_coordinator()
+    await coord._async_update_data()
+    task = coord._snapshot_cleanup_task
+    assert task is not None
+
+    try:
+        # Bounded: a missing cancel would otherwise hang here instead of failing.
+        async with asyncio.timeout(5):
+            await coord.stop_snapshot_cleanup()
+        await coord._async_update_data()  # a poll still in flight during unload
+
+        assert task.cancelled()
+        assert coord._snapshot_cleanup_task is task
+        cleanup.assert_awaited_once()
+    finally:
+        task.cancel()
+
+
+async def test_stop_snapshot_cleanup_gives_up_on_a_task_that_ignores_the_cancel(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A clean-up stuck in a call must not hold up the unload."""
+    monkeypatch.setattr(coordinator_module, "_SNAPSHOT_CLEANUP_STOP_TIMEOUT", 0.01)
+    coord, cleanup = _hanging_cleanup_coordinator()
+    release = asyncio.Event()
+
+    async def _stubborn() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()  # keeps running after the cancel
+            raise
+
+    cleanup.side_effect = _stubborn
+    await coord._async_update_data()
+    task = coord._snapshot_cleanup_task
+    assert task is not None
+
+    try:
+        with caplog.at_level("WARNING", logger=coordinator_module.__name__):
+            await coord.stop_snapshot_cleanup()
+
+        assert not task.done()
+        assert "did not stop in time" in caplog.text
+    finally:
+        release.set()
+        await asyncio.wait((task,))
+
+
+async def test_stop_snapshot_cleanup_without_a_run_is_a_no_op() -> None:
+    coord = _bare_coordinator()
+
+    await coord.stop_snapshot_cleanup()
+
+    assert coord._snapshot_cleanup_stopped is True
+
+
+async def test_interrupted_snapshot_delete_is_logged_and_stays_cancelled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _bare_coordinator()
+    coord.api = MagicMock()
+    coord.api.query = AsyncMock(side_effect=asyncio.CancelledError)
+
+    with (
+        caplog.at_level("INFO", logger=coordinator_module.__name__),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await coord._delete_upgrade_snapshot("Tank/a@ix-app-upgrade-a-1", 7)
+
+    assert "Tank/a@ix-app-upgrade-a-1 was interrupted" in caplog.text
 
 
 async def test_async_update_data_swallows_job_exceptions() -> None:

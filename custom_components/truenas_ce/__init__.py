@@ -805,6 +805,7 @@ async def async_unload_entry(
     ):
         coordinator = get_truenas_coordinator(config_entry)
         if coordinator is not None:
+            await coordinator.stop_snapshot_cleanup()
             await coordinator.stop_app_stats()
             await coordinator.stop_alerts()
             await coordinator.stop_service_push()
