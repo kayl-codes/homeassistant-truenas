@@ -1003,6 +1003,10 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A login that learns nothing raises a Repairs issue, withdrawn by the
         next one that has a username, whether looked up or entered by the user.
         """
+        # Removing an entry does not cancel a requested refresh, so its login may
+        # finish afterwards: nothing to store, and no issue to raise.
+        if not self.hass.config_entries.async_get_entry(self.config_entry.entry_id):
+            return
         issue_id = username_issue_id(self.config_entry.entry_id)
         if not self.config_entry.data.get(CONF_USERNAME):
             username = self.api.username

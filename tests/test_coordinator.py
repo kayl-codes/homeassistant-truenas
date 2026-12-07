@@ -1914,6 +1914,21 @@ def test_store_learned_username_leaves_the_entry_alone(
     coord.hass.config_entries.async_update_entry.assert_not_called()
 
 
+@pytest.mark.parametrize("learned", [None, "Claude"])
+def test_store_learned_username_ignores_a_removed_entry(learned: str | None) -> None:
+    """A login finishing after removal must not bring the Repairs issue back."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.hass.config_entries.async_get_entry.return_value = None
+    coord.api.username = learned
+
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._store_learned_username()
+
+    coord.hass.config_entries.async_get_entry.assert_called_once_with("entry1")
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+    create_mock.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
     [
