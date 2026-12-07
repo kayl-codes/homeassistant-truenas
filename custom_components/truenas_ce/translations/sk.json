@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Zadajte celé číslo dní."
+        },
         "step": {
             "init": {
                 "title": "Možnosti TrueNAS",
@@ -108,13 +111,15 @@
                     "poll_interval": "Interval dotazovania (sekundy)",
                     "data_unit": "Jednotka veľkosti údajov",
                     "behaviors": "Správanie",
-                    "monitored_groups": "Monitorované skupiny"
+                    "monitored_groups": "Monitorované skupiny",
+                    "app_snapshot_retention_days": "Odstrániť snímky aktualizácií aplikácií po (dňoch)"
                 },
                 "data_description": {
                     "poll_interval": "Ako často, v sekundách, sa má inštancia TrueNAS dopytovať na aktuálne údaje.",
                     "data_unit": "Vyberte, či sa veľkosti údajov zobrazujú v desiatkových (GB) alebo binárnych (GiB) jednotkách.",
                     "behaviors": "Vyberte, ktoré správania sú aktívne",
-                    "monitored_groups": "Zrušte výber skupín, ktoré nepoužívate, aby ste znížili počet senzorov"
+                    "monitored_groups": "Zrušte výber skupín, ktoré nepoužívate, aby ste znížili počet senzorov",
+                    "app_snapshot_retention_days": "Odstráni snímky, ktoré TrueNAS vytvorí pri aktualizácii aplikácie so zapnutým prepínačom zálohy (názvy ix-app-upgrade-*), keď sú staršie ako tento počet dní. 0 ich ponechá navždy. Odstránené snímky sa nedajú obnoviť."
                 }
             }
         }
