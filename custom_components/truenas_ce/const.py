@@ -280,6 +280,10 @@ ISSUE_MIGRATION_ROLLBACK_FAILED = "migration_rollback_failed"
 # integration's files (uninstalled in HACS only, #201); its fix flow removes it.
 ISSUE_LEGACY_ENTRY_ORPHANED = "legacy_entry_orphaned"
 
+# Raised while the entry has no username because the login could not look up
+# the API key's owner; cleared by the first login that has one.
+ISSUE_USERNAME_UNKNOWN = "username_unknown"
+
 # Community-Edition migration state, persisted on the (new) config entry's data.
 # MIGRATION_DONE is the idempotency flag; MIGRATION_RECORDS holds the reverse map
 # (unique_id -> old entity_id + registry overrides) so the adoption can be rolled

@@ -175,6 +175,10 @@
                     }
                 }
             }
+        },
+        "username_unknown": {
+            "title": "Benutzername zum TrueNAS-API-Schlüssel unbekannt ({host})",
+            "description": "Die Integration konnte nicht ermitteln, welchem Benutzer der API-Schlüssel für {host} gehört. Sie meldet sich deshalb noch mit einem Verfahren an, das TrueNAS entfernt.\n\nÖffne das Menü der Integration, wähle **Neu konfigurieren** und trage den Benutzernamen ein (steht in TrueNAS unter Credentials > API Keys neben dem Schlüssel). Dieser Hinweis verschwindet, sobald der Benutzername bekannt ist."
         }
     },
     "exceptions": {
