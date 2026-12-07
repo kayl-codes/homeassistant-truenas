@@ -2144,8 +2144,12 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         retention (the run's cutoff is then out of date), or the connection may
         be gone (every further call would only try to reconnect). The first
         deletion of a run ignores the budget, so a slow listing cannot starve
-        the clean-up into an hourly run that never deletes anything.
+        the clean-up into an hourly run that never deletes anything. A stop
+        (unload) wins over everything: a call that swallowed the cancellation
+        and returned must not let the run go on deleting.
         """
+        if self._snapshot_cleanup_stopped:
+            return "unloading"
         if not first and time.monotonic() >= deadline:
             return "time budget used up"
         if self._snapshot_retention_days() != days:

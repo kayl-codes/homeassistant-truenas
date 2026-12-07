@@ -7568,6 +7568,38 @@ async def test_cleanup_upgrade_snapshots_stops_when_the_retention_changes(
     assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
 
 
+@pytest.mark.parametrize(
+    ("trigger", "deleted_count"),
+    [
+        pytest.param("pool.snapshot.query", 0, id="stopped-while-listing"),
+        pytest.param("pool.snapshot.delete", 1, id="stopped-mid-batch"),
+    ],
+)
+async def test_cleanup_upgrade_snapshots_stops_once_the_cleanup_is_stopped(
+    trigger: str, deleted_count: int
+) -> None:
+    """A call that swallowed the cancellation and returned must not let the
+    run go on deleting after unload: the stop flag is checked before every
+    deletion.
+    """
+    names = [f"Tank/a{i}@ix-app-upgrade-a-{i}" for i in range(3)]
+    coord = _cleanup_coordinator(14, [_snap(n, 30) for n in names])
+    inner = coord.api.query.side_effect
+
+    async def _query(service: str, params: object = None) -> object:
+        result = await inner(service, params)
+        if service == trigger:
+            await coord.stop_snapshot_cleanup()
+        return result
+
+    coord.api.query = AsyncMock(side_effect=_query)
+
+    await coord.cleanup_upgrade_snapshots()
+
+    assert _deleted(coord) == names[:deleted_count]
+    assert timedelta(minutes=59) < _next_attempt_in(coord) <= timedelta(hours=1)
+
+
 async def test_cleanup_upgrade_snapshots_stops_when_the_connection_is_lost() -> None:
     """After a failed delete on a dead connection the rest is deferred instead
     of every further call trying to reconnect.

@@ -18,6 +18,7 @@ import pytest
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import CONF_NAME, UnitOfInformation
 from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
     ServiceValidationError,
@@ -1712,6 +1713,42 @@ async def test_async_setup_entry_closes_api_on_first_refresh_failure() -> None:
 
     coordinator.api.close.assert_awaited_once()
     # The clean-up task must be gone before the connection it uses is closed.
+    assert order == ["stop_cleanup", "close"]
+    assert not hasattr(entry, "runtime_data")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ConfigEntryAuthFailed("bad key"), id="rejected-key"),
+        pytest.param(asyncio.CancelledError(), id="cancelled-setup"),
+    ],
+)
+async def test_async_setup_entry_tears_down_on_any_first_refresh_exit(
+    error: BaseException,
+) -> None:
+    """Not only ConfigEntryNotReady: a rejected key or a cancelled setup also
+    ends the first refresh, and must stop the clean-up and close the API.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(side_effect=error)
+    order: list[str] = []
+    coordinator.stop_snapshot_cleanup = AsyncMock(
+        side_effect=lambda: order.append("stop_cleanup")
+    )
+    coordinator.api = SimpleNamespace(
+        close=AsyncMock(side_effect=lambda: order.append("close"))
+    )
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(type(error)),
+    ):
+        await async_setup_entry(hass, entry)
+
     assert order == ["stop_cleanup", "close"]
     assert not hasattr(entry, "runtime_data")
 

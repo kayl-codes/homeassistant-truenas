@@ -14,7 +14,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -755,13 +755,15 @@ async def async_setup_entry(
     coordinator = TrueNASCoordinator(hass, config_entry)
     try:
         await coordinator.async_config_entry_first_refresh()
-    except ConfigEntryNotReady:
+    except BaseException:
         # _async_ensure_connected() opens the websocket before this failure
         # point, but runtime_data (which async_unload_entry needs to find the
         # coordinator) is only set below, after first refresh succeeds -- so a
         # failed first refresh would otherwise leak the open connection on
-        # every retry. The teardown is guarded so a hiccup can't mask the
-        # ConfigEntryNotReady HA needs to see in order to schedule a retry.
+        # every retry. Whatever ends the refresh (ConfigEntryNotReady, a
+        # rejected key, a cancelled setup) leaves the clean-up task and the
+        # connection to be released here. The teardown is guarded so a hiccup
+        # can't mask the exception HA needs to see (e.g. to schedule a retry).
         await _async_teardown_failed_setup(coordinator)
         raise
     config_entry.runtime_data = coordinator
