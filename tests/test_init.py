@@ -1941,6 +1941,26 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
     assert not hasattr(entry, "runtime_data")
 
 
+async def test_async_unload_entry_closes_api_when_unload_is_cancelled() -> None:
+    """A cancelled stop of the clean-up must not leave the connection open."""
+    hass = MagicMock()
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    entry = _config_entry(entry_id="e1")
+    coordinator = SimpleNamespace(
+        stop_snapshot_cleanup=AsyncMock(side_effect=asyncio.CancelledError),
+        api=SimpleNamespace(close=AsyncMock()),
+    )
+    entry.runtime_data = coordinator
+
+    with (
+        patch.object(init_module, "get_truenas_coordinator", return_value=coordinator),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await async_unload_entry(hass, entry)
+
+    coordinator.api.close.assert_awaited_once()
+
+
 async def test_async_unload_entry_clears_persisted_connection_failing() -> None:
     """Unloading a LOADED entry frees its persisted _connection_failing marker.
 
