@@ -104,6 +104,7 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord.orphaned_statistics = []
     coord.last_updatecheck_update = datetime(1970, 1, 1, tzinfo=UTC)
     coord.host = "truenas.local"
+    coord._api_key = "test-api-key"
     coord._version = None
     coord._version_parse_warned = False
     coord._username_unknown = False
@@ -1874,20 +1875,22 @@ def _coordinator_with_entry_data(data: dict[str, object]) -> TrueNASCoordinator:
     coord.config_entry = MagicMock()
     coord.config_entry.entry_id = "entry1"
     coord.config_entry.data = data
+    coord._api_key = data.get(CONF_API_KEY)
     coord.hass = MagicMock()
     return coord
 
 
 def test_store_learned_username_saves_it_in_the_entry() -> None:
     """An entry without a username keeps what the login learned (issue #242)."""
-    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    data = {CONF_HOST: "truenas.local", CONF_API_KEY: "test-api-key"}
+    coord = _coordinator_with_entry_data(data)
     coord.api.username = "Claude"
 
     coord._store_learned_username()
 
     coord.hass.config_entries.async_update_entry.assert_called_once_with(
         coord.config_entry,
-        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+        data={**data, CONF_USERNAME: "Claude"},
     )
 
 
@@ -1927,6 +1930,30 @@ def test_store_learned_username_ignores_a_removed_entry(learned: str | None) -> 
     coord.hass.config_entries.async_get_entry.assert_called_once_with("entry1")
     coord.hass.config_entries.async_update_entry.assert_not_called()
     create_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("learned", [None, "Claude"])
+@pytest.mark.parametrize(
+    ("key", "value"), [(CONF_HOST, "other.local"), (CONF_API_KEY, "other-key")]
+)
+def test_store_learned_username_ignores_a_login_for_old_settings(
+    key: str, value: str, learned: str | None
+) -> None:
+    """Reconfigure writes the entry before the old coordinator is unloaded."""
+    data = {CONF_HOST: "truenas.local", CONF_API_KEY: "test-api-key"}
+    coord = _coordinator_with_entry_data(data)
+    coord.config_entry.data = {**data, key: value}
+    coord.api.username = learned
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._store_learned_username()
+
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1979,6 +2006,7 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
 
     assert api_cls.call_args.kwargs["username"] == "admin"
     assert coord._username_unknown is False
+    assert (coord.host, coord._api_key) == ("truenas.local", "key1")
     # Withdrawn at setup already: TrueNAS may be unreachable after Reconfigure.
     delete_mock.assert_called_once_with(hass, DOMAIN, "username_unknown_entry1")
 

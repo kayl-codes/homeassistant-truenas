@@ -870,6 +870,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Set while the last login left the API key's owner unknown; see
         # _store_learned_username.
         self._username_unknown = False
+        # With self.host, what a login's result belongs to; see
+        # _login_is_outdated.
+        self._api_key = config_entry.data[CONF_API_KEY]
         # Reconfigure may have saved a username while the reloaded entry cannot
         # connect, so withdrawing the notice must not wait for a login.
         if config_entry.data.get(CONF_USERNAME):
@@ -1003,9 +1006,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A login that learns nothing raises a Repairs issue, withdrawn by the
         next one that has a username, whether looked up or entered by the user.
         """
-        # Removing an entry does not cancel a requested refresh, so its login may
-        # finish afterwards: nothing to store, and no issue to raise.
-        if not self.hass.config_entries.async_get_entry(self.config_entry.entry_id):
+        if self._login_is_outdated():
+            _LOGGER.debug("Ignoring a login for a removed or changed config entry")
             return
         issue_id = username_issue_id(self.config_entry.entry_id)
         if not self.config_entry.data.get(CONF_USERNAME):
@@ -1036,6 +1038,18 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self._username_unknown = False
+
+    def _login_is_outdated(self) -> bool:
+        """Whether the entry is gone or now holds another host or API key.
+
+        Neither cancels a requested refresh, so its login may finish afterwards,
+        and what it learned then says nothing about the entry any more.
+        """
+        if not self.hass.config_entries.async_get_entry(self.config_entry.entry_id):
+            return True
+        data = self.config_entry.data
+        current = (data.get(CONF_HOST), data.get(CONF_API_KEY))
+        return current != (self.host, self._api_key)
 
     def _pick_up_learned_username(self) -> None:
         """Store an owner learned by a login the coordinator did not see.
