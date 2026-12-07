@@ -3266,6 +3266,7 @@ async def test_async_update_data_swallows_snapshot_cleanup_exceptions() -> None:
     _stub_all_jobs(coord)
     coord.cleanup_upgrade_snapshots = AsyncMock(side_effect=Exception("boom"))
     coord.cleanup_upgrade_snapshots.__name__ = "cleanup_upgrade_snapshots"
+    coord.config_entry.options = {CONF_SNAPSHOT_RETENTION_DAYS: 7}
     coord.ds = {"system_info": {"hostname": "truenas"}}
 
     result = await coord._async_update_data()  # must not raise
@@ -3294,8 +3295,35 @@ def _hanging_cleanup_coordinator() -> tuple[TrueNASCoordinator, AsyncMock]:
     cleanup = AsyncMock(side_effect=_hang)
     cleanup.__name__ = "cleanup_upgrade_snapshots"
     coord.cleanup_upgrade_snapshots = cleanup
+    coord.config_entry.options = {CONF_SNAPSHOT_RETENTION_DAYS: 7}
     coord.ds = {"system_info": {"hostname": "truenas"}}
     return coord, cleanup
+
+
+async def test_async_update_data_creates_no_cleanup_task_while_it_is_off() -> None:
+    """The default (retention 0) must not add a no-op task to every poll."""
+    coord, cleanup = _hanging_cleanup_coordinator()
+    coord.config_entry.options = {}
+    coord._snapshot_cleanup_failing = True
+    coord._snapshot_delete_failed = {"tank/ix-apps@ix-app-upgrade-a"}
+
+    await coord._async_update_data()
+
+    assert coord._snapshot_cleanup_task is None
+    cleanup.assert_not_awaited()
+    # The state the clean-up kept is still dropped once the option is off.
+    assert not coord._snapshot_cleanup_failing
+    assert not coord._snapshot_delete_failed
+
+
+async def test_async_update_data_creates_no_cleanup_task_before_it_is_due() -> None:
+    coord, cleanup = _hanging_cleanup_coordinator()
+    coord.last_snapshot_cleanup = datetime.now(UTC)
+
+    await coord._async_update_data()
+
+    assert coord._snapshot_cleanup_task is None
+    cleanup.assert_not_awaited()
 
 
 async def test_async_update_data_does_not_wait_for_the_snapshot_cleanup() -> None:
@@ -7860,6 +7888,7 @@ async def test_async_update_data_runs_snapshot_cleanup_when_connected() -> None:
     coord._async_update_legacy_entry_issue = AsyncMock()
     coord._clear_stale_migration_rollback_issue = MagicMock()
     _stub_all_jobs(coord)
+    coord.config_entry.options = {CONF_SNAPSHOT_RETENTION_DAYS: 7}
     coord.ds = {"system_info": {"hostname": "truenas"}}
 
     await coord._async_update_data()

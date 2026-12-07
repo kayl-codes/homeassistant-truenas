@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from logging import getLogger
 from typing import Any
@@ -811,6 +812,43 @@ async def async_setup_entry(
     return True
 
 
+async def _async_stop_coordinator(coordinator: TrueNASCoordinator) -> None:
+    """Stop the coordinator's background work and close its connection.
+
+    Every step runs even when another one fails or Home Assistant cancels the
+    unload meanwhile (the clean-up stop waits for its task): the platforms are
+    already unloaded, so a skipped stop would leave a consumer running and a
+    skipped close the connection open. A failure is logged and a cancellation
+    is raised again once everything has run.
+    """
+    stops = (
+        coordinator.stop_snapshot_cleanup,
+        coordinator.stop_app_stats,
+        coordinator.stop_alerts,
+        coordinator.stop_service_push,
+        coordinator.stop_pool_push,
+        coordinator.stop_cloudsync_push,
+        coordinator.stop_replication_push,
+        coordinator.stop_rsync_push,
+        coordinator.stop_vm_push,
+        coordinator.stop_container_push,
+        coordinator.stop_app_push,
+        coordinator.api.close,
+    )
+    cancelled: asyncio.CancelledError | None = None
+    for stop in stops:
+        try:
+            await stop()
+        except asyncio.CancelledError as err:
+            cancelled = cancelled or err
+        except Exception:
+            _LOGGER.exception(
+                "Error during TrueNAS unload step %s", getattr(stop, "__name__", "?")
+            )
+    if cancelled is not None:
+        raise cancelled
+
+
 # ---------------------------
 #   async_unload_entry
 # ---------------------------
@@ -824,23 +862,7 @@ async def async_unload_entry(
     ):
         coordinator = get_truenas_coordinator(config_entry)
         if coordinator is not None:
-            try:
-                await coordinator.stop_snapshot_cleanup()
-                await coordinator.stop_app_stats()
-                await coordinator.stop_alerts()
-                await coordinator.stop_service_push()
-                await coordinator.stop_pool_push()
-                await coordinator.stop_cloudsync_push()
-                await coordinator.stop_replication_push()
-                await coordinator.stop_rsync_push()
-                await coordinator.stop_vm_push()
-                await coordinator.stop_container_push()
-                await coordinator.stop_app_push()
-            finally:
-                # The platforms are already unloaded here: a cancelled unload
-                # (the clean-up stop waits for its task) must not leave the
-                # connection open.
-                await coordinator.api.close()
+            await _async_stop_coordinator(coordinator)
         if hasattr(config_entry, "runtime_data"):
             del config_entry.runtime_data
         clear_persisted_connection_failing(hass, config_entry.entry_id)

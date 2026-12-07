@@ -9,6 +9,7 @@ entries are stood in with ``MagicMock``/``SimpleNamespace``.
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -1941,24 +1942,98 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
     assert not hasattr(entry, "runtime_data")
 
 
-async def test_async_unload_entry_closes_api_when_unload_is_cancelled() -> None:
-    """A cancelled stop of the clean-up must not leave the connection open."""
+_UNLOAD_STOPS = (
+    "stop_snapshot_cleanup",
+    "stop_app_stats",
+    "stop_alerts",
+    "stop_service_push",
+    "stop_pool_push",
+    "stop_cloudsync_push",
+    "stop_replication_push",
+    "stop_rsync_push",
+    "stop_vm_push",
+    "stop_container_push",
+    "stop_app_push",
+)
+
+
+def _stoppable_coordinator(**failing: Any) -> SimpleNamespace:
+    """A coordinator whose stops and ``api.close`` are mocks (``failing``: effects)."""
+    coordinator = SimpleNamespace(
+        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None)))
+    )
+    for name in _UNLOAD_STOPS:
+        stop = AsyncMock(side_effect=failing.pop(name, None))
+        stop.__name__ = name  # bound methods have one; the log line names the step
+        setattr(coordinator, name, stop)
+    return coordinator
+
+
+async def _unload_with(coordinator: SimpleNamespace) -> bool:
     hass = MagicMock()
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
     entry = _config_entry(entry_id="e1")
-    coordinator = SimpleNamespace(
-        stop_snapshot_cleanup=AsyncMock(side_effect=asyncio.CancelledError),
-        api=SimpleNamespace(close=AsyncMock()),
-    )
     entry.runtime_data = coordinator
+    with patch.object(init_module, "get_truenas_coordinator", return_value=coordinator):
+        return await async_unload_entry(hass, entry)
 
-    with (
-        patch.object(init_module, "get_truenas_coordinator", return_value=coordinator),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await async_unload_entry(hass, entry)
 
+def _assert_every_unload_step_ran(coordinator: SimpleNamespace) -> None:
+    for name in _UNLOAD_STOPS:
+        getattr(coordinator, name).assert_awaited_once()
     coordinator.api.close.assert_awaited_once()
+
+
+async def test_async_unload_entry_stops_in_order_and_closes_last() -> None:
+    """The close comes last: unsubscribes still go out over a live connection."""
+    calls: list[str] = []
+    coordinator = _stoppable_coordinator()
+    for name in _UNLOAD_STOPS:
+        getattr(coordinator, name).side_effect = functools.partial(calls.append, name)
+    coordinator.api.close.side_effect = functools.partial(calls.append, "close")
+
+    assert await _unload_with(coordinator) is True
+
+    assert calls == [*_UNLOAD_STOPS, "close"]
+
+
+@pytest.mark.parametrize("step", [*_UNLOAD_STOPS, "close"])
+async def test_async_unload_entry_finishes_the_teardown_when_cancelled(
+    step: str,
+) -> None:
+    """A cancel at any step must not skip the other stops or the close."""
+    coordinator = _stoppable_coordinator(**{step: asyncio.CancelledError})
+
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+
+    _assert_every_unload_step_ran(coordinator)
+
+
+async def test_async_unload_entry_finishes_the_teardown_after_a_failing_stop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = _stoppable_coordinator(stop_alerts=RuntimeError("boom"))
+
+    assert await _unload_with(coordinator) is True
+
+    _assert_every_unload_step_ran(coordinator)
+    assert "stop_alerts" in caplog.text
+
+
+async def test_async_unload_entry_logs_a_failing_close_and_cancel_still_wins(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = _stoppable_coordinator(
+        stop_snapshot_cleanup=asyncio.CancelledError, close=OSError("gone")
+    )
+
+    # The close error must not replace the cancellation.
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+
+    _assert_every_unload_step_ran(coordinator)
+    assert "gone" in caplog.text
 
 
 async def test_async_unload_entry_clears_persisted_connection_failing() -> None:

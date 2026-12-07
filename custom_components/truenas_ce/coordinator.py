@@ -2026,14 +2026,27 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now - _SNAPSHOT_CLEANUP_INTERVAL + _SNAPSHOT_CLEANUP_RETRY
         )
 
+    def _snapshot_cleanup_due(self, days: int, now: datetime) -> bool:
+        """Whether a clean-up run is due; with the option off, drop its run state."""
+        if days <= 0:
+            self._snapshot_cleanup_failing = False
+            self._snapshot_delete_failed.clear()
+            return False
+        return now - self.last_snapshot_cleanup >= _SNAPSHOT_CLEANUP_INTERVAL
+
     def _start_snapshot_cleanup(self) -> None:
         """Run the clean-up as a background task, unless one is still running.
 
         Never awaited by the poll: a slow listing or deletion on TrueNAS must
-        not delay the entities' refresh (or, at setup, the first one).
+        not delay the entities' refresh (or, at setup, the first one). No task
+        is created while the option is off or the next run is not due yet.
         """
         task = self._snapshot_cleanup_task
         if self._snapshot_cleanup_stopped or (task is not None and not task.done()):
+            return
+        if not self._snapshot_cleanup_due(
+            self._snapshot_retention_days(), datetime.now(UTC)
+        ):
             return
         self._snapshot_cleanup_task = self.config_entry.async_create_background_task(
             self.hass,
@@ -2075,11 +2088,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         days = self._snapshot_retention_days()
         now = datetime.now(UTC)
-        if days <= 0:
-            self._snapshot_cleanup_failing = False
-            self._snapshot_delete_failed.clear()
-            return
-        if now - self.last_snapshot_cleanup < _SNAPSHOT_CLEANUP_INTERVAL:
+        if not self._snapshot_cleanup_due(days, now):
             return
         # Due again in an hour unless the run below completes: a failed
         # listing, a cancellation or an unexpected error then leaves the
