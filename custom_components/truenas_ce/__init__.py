@@ -839,7 +839,7 @@ async def _async_stop_coordinator(coordinator: TrueNASCoordinator) -> None:
     for stop in stops:
         try:
             await stop()
-        except asyncio.CancelledError as err:
+        except asyncio.CancelledError as err:  # NOSONAR re-raised after the loop
             cancelled = cancelled or err
         except Exception:
             _LOGGER.exception(
