@@ -19,6 +19,15 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   Home Assistant's **Backup** option. When selected, the integration asks TrueNAS to snapshot
   the app's host-path datasets before upgrading; this is not a full backup of app config,
   databases, or ix-volumes, and has no effect when the app has no host paths. (#251)
+- **Optional clean-up of old app-upgrade snapshots.** The snapshots from the Backup option
+  (`<dataset>@ix-app-upgrade-<app>-<old version>`) stay on the pool until someone deletes
+  them. A new option under *Configure*, **Delete app upgrade snapshots after (days)**, removes
+  the ones older than the chosen number of days; it is off (`0`) by default. The check runs
+  every 24 hours while Home Assistant is running (and again after a restart or reload), only
+  touches names that start with `ix-app-upgrade-` after the `@`, skips snapshots with a hold or
+  an unknown age, deletes at most 20 per run and logs every deletion. If the snapshots cannot
+  be listed or deleted, a warning is logged. Checked against TrueNAS 25.10 with a throwaway
+  snapshot; not yet verified over a full retention period. (#255)
 - **Username field and a login that TrueNAS keeps supporting.** TrueNAS deprecates
   `auth.login_with_api_key` and plans to remove it in 27 or 28. Its replacement,
   `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and

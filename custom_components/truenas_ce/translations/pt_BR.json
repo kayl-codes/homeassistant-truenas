@@ -101,6 +101,9 @@
         }
     },
     "options": {
+        "error": {
+            "invalid_retention_days": "Insira um número inteiro de dias."
+        },
         "step": {
             "init": {
                 "title": "Opções do TrueNAS",
@@ -108,13 +111,15 @@
                     "poll_interval": "Intervalo de sondagem (segundos)",
                     "data_unit": "Unidade de tamanho de dados",
                     "behaviors": "Comportamento",
-                    "monitored_groups": "Grupos monitorados"
+                    "monitored_groups": "Grupos monitorados",
+                    "app_snapshot_retention_days": "Excluir snapshots de atualização de apps após (dias)"
                 },
                 "data_description": {
                     "poll_interval": "Com que frequência, em segundos, consultar a instância TrueNAS para obter dados atualizados.",
                     "data_unit": "Escolha se os tamanhos de dados são exibidos em unidades decimais (GB) ou binárias (GiB).",
                     "behaviors": "Selecione quais comportamentos estão ativos",
-                    "monitored_groups": "Desmarque os grupos que você não usa para reduzir o número de sensores"
+                    "monitored_groups": "Desmarque os grupos que você não usa para reduzir o número de sensores",
+                    "app_snapshot_retention_days": "Exclui os snapshots que o TrueNAS cria ao atualizar um app com a opção de backup ativada (nomes ix-app-upgrade-*) quando passam desse número de dias. 0 os mantém para sempre. Snapshots excluídos não podem ser restaurados."
                 }
             }
         }

@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Collection, Hashable, Mapping
 from dataclasses import dataclass, fields, replace
 from dataclasses import field as dataclass_field
@@ -56,19 +57,23 @@ from .api import SECRET_SCRUB_FILTER, TrueNASAPI, _summarize_payload, scrub_exce
 from .apiparser import ApiValueSpec, parse_api
 from .const import (
     APP_UPDATE_JOB_ACTIVE_STATES,
+    APP_UPGRADE_SNAPSHOT_PREFIX,
     BEHAVIOR_SKIP_DISABLED_CRONJOBS,
     CONF_BEHAVIORS,
     CONF_MONITORED_GROUPS,
     CONF_POLL_INTERVAL,
+    CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_STATISTICS_CLEANUP_IGNORED,
     DEFAULT_MONITORED_GROUPS,
     DEFAULT_POLL_INTERVAL,
+    DEFAULT_SNAPSHOT_RETENTION_DAYS,
     DOMAIN,
     ERR_INVALID_KEY,
     ISSUE_LEGACY_ENTRY_ORPHANED,
     ISSUE_MIGRATION_ROLLBACK,
     ISSUE_STATISTICS_ORPHANED,
     LEGACY_DOMAIN,
+    MAX_SNAPSHOT_RETENTION_DAYS,
     MIGRATION_LEGACY_ENTRY_ID,
     MIGRATION_RECORDS,
     MONITOR_GROUP_CLOUDSYNC,
@@ -103,6 +108,77 @@ _ISSUE_SUPPORTS_CONFIG_ENTRY_ID = _supports_config_entry_id(ir.async_create_issu
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
 _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
+
+# How often the optional app-upgrade snapshot clean-up may run, how soon it is
+# retried after a failed listing or a capped run, and how many snapshots one run
+# deletes (see TrueNASCoordinator.cleanup_upgrade_snapshots). The time budget
+# (seconds) starts before the listing and stops a run from starting further
+# deletions when TrueNAS answers slowly (checked between deletions), so a poll
+# is not held up for long; the rest follows with the hourly retry.
+_SNAPSHOT_CLEANUP_INTERVAL = timedelta(hours=24)
+_SNAPSHOT_CLEANUP_RETRY = timedelta(hours=1)
+_SNAPSHOT_DELETE_LIMIT = 20
+_SNAPSHOT_DELETE_BUDGET = 30.0
+
+
+def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
+    """Return a snapshot's creation time (epoch seconds), or None if unknown."""
+    props = snapshot.get("properties")
+    creation = props.get("creation") if isinstance(props, Mapping) else None
+    raw = creation.get("rawvalue") if isinstance(creation, Mapping) else None
+    # bool is an int subclass: ``True`` would read as "created at epoch 1".
+    if raw is None or isinstance(raw, bool):
+        return None
+    # int() would truncate 1.5 to 1; a text value like "1.5" is already rejected
+    # by int(), so a fractional float is held to the same standard.
+    if isinstance(raw, float) and not raw.is_integer():
+        return None
+    try:
+        created = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    # A snapshot cannot predate the epoch: 0 or less is malformed, not ancient.
+    return created if created > 0 else None
+
+
+def _expired_upgrade_snapshot_name(snap: Any, cutoff_epoch: float) -> str | None:
+    """Return the snapshot's name if it is an expired, unheld app-upgrade snapshot."""
+    if not isinstance(snap, Mapping):
+        return None
+    holds = snap.get("holds")
+    if not isinstance(holds, Mapping | list | tuple):
+        _LOGGER.debug(
+            "Not deleting app upgrade snapshot %s: hold information is "
+            "missing or malformed",
+            snap.get("name"),
+        )
+        return None
+    name = snap.get("name")
+    if (
+        holds
+        or not isinstance(name, str)
+        or not name.partition("@")[2].startswith(APP_UPGRADE_SNAPSHOT_PREFIX)
+    ):
+        return None
+    created = _snapshot_creation_epoch(snap)
+    return name if created is not None and created < cutoff_epoch else None
+
+
+def _expired_upgrade_snapshots(snapshots: Any, cutoff_epoch: float) -> list[str]:
+    """Return the names of app-upgrade snapshots created before the cutoff.
+
+    Deliberately strict, because deleting a snapshot cannot be undone: only
+    ``<dataset>@ix-app-upgrade-...`` names qualify (re-checked here even though
+    the query already filters server-side), snapshots with holds are left to
+    their owner, and one whose age is unknown is never deleted. The hold
+    information must be present and empty: a snapshot whose ``holds`` key is
+    missing or malformed is treated as possibly held and skipped.
+    """
+    if not isinstance(snapshots, list):
+        return []
+    names = (_expired_upgrade_snapshot_name(snap, cutoff_epoch) for snap in snapshots)
+    return [name for name in names if name is not None]
+
 
 # hass.data[DOMAIN] key for the cross-instance _connection_failing marker; see
 # TrueNASCoordinator._set_connection_failing.
@@ -781,6 +857,13 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.datasets_hass_device_id = None
         self.last_updatecheck_update = datetime(1970, 1, 1, tzinfo=UTC)
+        # Throttle for the opt-in app-upgrade snapshot clean-up, and whether its
+        # last listing failed (so that is warned about once, not every retry).
+        self.last_snapshot_cleanup = datetime(1970, 1, 1, tzinfo=UTC)
+        self._snapshot_cleanup_failing = False
+        # Snapshots whose deletion failed during the current hourly backlog
+        # streak; skipped until the next full run so they cannot block it.
+        self._snapshot_delete_failed: set[str] = set()
 
         # (major, minor) TrueNAS version from system.info; None while unknown
         # (never parsed successfully). See _parse_version/_version_at_least.
@@ -1372,6 +1455,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if await self._run_job(self.get_updatecheck):
                 self.last_updatecheck_update = now
 
+        if self.api.connected():
+            await self._run_job(self.cleanup_upgrade_snapshots)
+
         if not self.api.connected():
             raise UpdateFailed("TrueNAS disconnected")
 
@@ -1844,6 +1930,196 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         with a single "service.control"(VERB, service) method.
         """
         return self._version_at_least((26, 0))
+
+    # ---------------------------
+    #   cleanup_upgrade_snapshots
+    # ---------------------------
+    def _snapshot_retention_days(self) -> int:
+        """Return the configured retention in days; 0 (off) when unset or invalid."""
+        raw = self.config_entry.options.get(
+            CONF_SNAPSHOT_RETENTION_DAYS, DEFAULT_SNAPSHOT_RETENTION_DAYS
+        )
+        if isinstance(raw, bool):  # int(True) would read as one day
+            return DEFAULT_SNAPSHOT_RETENTION_DAYS
+        # int() would truncate 1.5 to one day, i.e. delete earlier than configured.
+        if isinstance(raw, float) and not raw.is_integer():
+            return DEFAULT_SNAPSHOT_RETENTION_DAYS
+        try:
+            days = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return DEFAULT_SNAPSHOT_RETENTION_DAYS
+        return min(max(days, 0), MAX_SNAPSHOT_RETENTION_DAYS)
+
+    def _defer_snapshot_cleanup(self, now: datetime) -> None:
+        """Make the next clean-up attempt due after the short retry delay."""
+        self.last_snapshot_cleanup = (
+            now - _SNAPSHOT_CLEANUP_INTERVAL + _SNAPSHOT_CLEANUP_RETRY
+        )
+
+    async def cleanup_upgrade_snapshots(self) -> None:
+        """Delete app-upgrade snapshots older than the configured retention.
+
+        Opt-in (retention 0 = off). Only the ``ix-app-upgrade-*`` snapshots
+        that TrueNAS creates for the update dialog's Backup switch are touched.
+        A completed run is followed by the next one after 24 hours; the
+        timestamp is kept in memory, so a restart or reload runs it again.
+        When the snapshot list cannot be read, more than
+        ``_SNAPSHOT_DELETE_LIMIT`` snapshots are due, or the run (listing and
+        deletions) uses up ``_SNAPSHOT_DELETE_BUDGET`` seconds, loses the
+        connection or sees the retention option change (no further delete is
+        started then), the next attempt follows after an hour. A snapshot
+        that cannot be deleted (missing role, a clone depends on it) is logged
+        and skipped for the rest of that backlog, then retried with the next
+        full run, 24 hours later.
+        """
+        days = self._snapshot_retention_days()
+        now = datetime.now(UTC)
+        if days <= 0:
+            self._snapshot_cleanup_failing = False
+            self._snapshot_delete_failed.clear()
+            return
+        if now - self.last_snapshot_cleanup < _SNAPSHOT_CLEANUP_INTERVAL:
+            return
+        # Due again in an hour unless the run below completes: a failed
+        # listing, a cancellation or an unexpected error then leaves the
+        # clean-up due soon (not on every poll, not only in 24 h).
+        self._defer_snapshot_cleanup(now)
+        # The budget covers the listing too: a slow one leaves less time to delete.
+        deadline = time.monotonic() + _SNAPSHOT_DELETE_BUDGET
+
+        snapshots = await self.api.query(
+            "pool.snapshot.query",
+            [
+                [["snapshot_name", "^", APP_UPGRADE_SNAPSHOT_PREFIX]],
+                {"extra": {"properties": ["creation"], "holds": True}},
+            ],
+        )
+        if not isinstance(snapshots, list):
+            # query() logs some failures only at debug level (e.g. a key
+            # without snapshot roles), so say so once per failing streak.
+            if not self._snapshot_cleanup_failing:
+                self._snapshot_cleanup_failing = True
+                _LOGGER.warning(
+                    "TrueNAS %s could not list app upgrade snapshots, retrying "
+                    "hourly: %s",
+                    self.host,
+                    self.api.error or "unknown error",
+                )
+            return
+        self._snapshot_cleanup_failing = False
+
+        cutoff = (now - timedelta(days=days)).timestamp()
+        pending = [
+            name
+            for name in _expired_upgrade_snapshots(snapshots, cutoff)
+            if name not in self._snapshot_delete_failed
+        ]
+        capped = len(pending) > _SNAPSHOT_DELETE_LIMIT
+        if capped:
+            _LOGGER.debug(
+                "TrueNAS %s: %d expired app upgrade snapshots, deleting %d now, "
+                "the rest follows hourly",
+                self.host,
+                len(pending),
+                _SNAPSHOT_DELETE_LIMIT,
+            )
+            pending = pending[:_SNAPSHOT_DELETE_LIMIT]
+        failed, finished = await self._delete_upgrade_snapshots(pending, days, deadline)
+        self._snapshot_delete_failed.update(failed)
+        if capped or not finished:
+            return  # a backlog is left: the hourly retry continues
+        # Full run done: the next one retries every failed snapshot again.
+        self._snapshot_delete_failed.clear()
+        self.last_snapshot_cleanup = now
+
+    def _snapshot_batch_stop_reason(
+        self, days: int, deadline: float, *, first: bool
+    ) -> str | None:
+        """Return why no further snapshot may be deleted now, or None to go on.
+
+        Checked before every deletion, because each one is irreversible and the
+        world can change while the batch runs: the time budget (which started
+        before the listing) may be used up, the user may have saved another
+        retention (the run's cutoff is then out of date), or the connection may
+        be gone (every further call would only try to reconnect). The first
+        deletion of a run ignores the budget, so a slow listing cannot starve
+        the clean-up into an hourly run that never deletes anything.
+        """
+        if not first and time.monotonic() >= deadline:
+            return "time budget used up"
+        if self._snapshot_retention_days() != days:
+            return "retention option changed"
+        if not self.api.connected():
+            return "connection lost"
+        return None
+
+    async def _delete_upgrade_snapshots(
+        self, names: list[str], days: int, deadline: float
+    ) -> tuple[set[str], bool]:
+        """Delete the named snapshots one by one until ``deadline``.
+
+        Returns the names that failed and whether every name was attempted
+        (False when the run had to stop first, see
+        ``_snapshot_batch_stop_reason``, or when a failed delete left the
+        connection lost). A failure of one snapshot, reported or raised, never
+        stops the others.
+        """
+        failed: set[str] = set()
+        for index, name in enumerate(names):
+            if reason := self._snapshot_batch_stop_reason(
+                days, deadline, first=index == 0
+            ):
+                _LOGGER.debug(
+                    "TrueNAS %s: snapshot clean-up stopped (%s), %d snapshot(s) "
+                    "left, retrying hourly",
+                    self.host,
+                    reason,
+                    len(names) - index,
+                )
+                return failed, False
+            if await self._delete_upgrade_snapshot(name, days):
+                continue
+            if not self.api.connected():
+                # A delete that failed on a dead connection says nothing about
+                # the snapshot: it is not marked failed, and the run counts as
+                # unfinished (also for the last name, which no later check
+                # would catch), so the hourly retry tries it again.
+                _LOGGER.debug(
+                    "TrueNAS %s: snapshot clean-up stopped (connection lost), "
+                    "retrying hourly",
+                    self.host,
+                )
+                return failed, False
+            failed.add(name)
+        return failed, True
+
+    async def _delete_upgrade_snapshot(self, name: str, days: int) -> bool:
+        """Delete one snapshot, log the outcome and return whether it is gone."""
+        try:
+            result = await self.api.query("pool.snapshot.delete", [name])
+        except Exception:
+            _LOGGER.warning(
+                "TrueNAS %s failed deleting app upgrade snapshot %s",
+                self.host,
+                name,
+                exc_info=True,
+            )
+            return False
+        if result is None:
+            _LOGGER.warning(
+                "TrueNAS %s could not delete app upgrade snapshot %s: %s",
+                self.host,
+                name,
+                self.api.error or "unknown error",
+            )
+            return False
+        _LOGGER.info(
+            "TrueNAS %s deleted app upgrade snapshot %s (older than %d day(s))",
+            self.host,
+            name,
+            days,
+        )
+        return True
 
     # ---------------------------
     #   get_updatecheck
