@@ -180,6 +180,10 @@
                     }
                 }
             }
+        },
+        "username_unknown": {
+            "title": "Nieznana nazwa użytkownika klucza API TrueNAS ({host})",
+            "description": "Integracja nie mogła ustalić, do którego użytkownika należy klucz API dla {host}, dlatego nadal loguje się metodą, którą TrueNAS usuwa.\n\nOtwórz menu integracji, wybierz **Skonfiguruj ponownie** i wpisz nazwę użytkownika (widoczna w TrueNAS obok klucza w Credentials > API Keys). To powiadomienie zniknie, gdy nazwa użytkownika będzie znana."
         }
     },
     "exceptions": {

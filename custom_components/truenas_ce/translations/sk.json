@@ -180,6 +180,10 @@
                     }
                 }
             }
+        },
+        "username_unknown": {
+            "title": "Neznáme používateľské meno kľúča API TrueNAS ({host})",
+            "description": "Integrácia nedokázala zistiť, ktorému používateľovi patrí kľúč API pre {host}, preto sa stále prihlasuje spôsobom, ktorý TrueNAS odstraňuje.\n\nOtvorte ponuku integrácie, zvoľte **Prekonfigurovať** a zadajte používateľské meno (v TrueNAS je uvedené vedľa kľúča v Credentials > API Keys). Toto upozornenie zmizne, keď bude známe používateľské meno."
         }
     },
     "exceptions": {

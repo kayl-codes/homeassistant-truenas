@@ -17,6 +17,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
@@ -58,6 +59,7 @@ from .coordinator import (
     TrueNASCoordinator,
     clear_persisted_connection_failing,
     get_truenas_coordinator,
+    username_issue_id,
 )
 from .entity import (
     TrueNASEntityDescription,
@@ -819,3 +821,17 @@ async def async_unload_entry(
         clear_persisted_connection_failing(hass, config_entry.entry_id)
 
     return unload_ok
+
+
+# ---------------------------
+#   async_remove_entry
+# ---------------------------
+# S7503 false positive: Home Assistant awaits this hook, so it must be async.
+async def async_remove_entry(  # NOSONAR
+    hass: HomeAssistant, config_entry: TrueNASConfigEntry
+) -> None:
+    """Withdraw the entry's Repairs issue that nothing else would clear.
+
+    Home Assistant before 2026.11 does not tie issues to their config entry.
+    """
+    ir.async_delete_issue(hass, DOMAIN, username_issue_id(config_entry.entry_id))

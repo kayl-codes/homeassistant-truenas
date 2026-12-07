@@ -180,6 +180,10 @@
                     }
                 }
             }
+        },
+        "username_unknown": {
+            "title": "Usuário da chave de API do TrueNAS desconhecido ({host})",
+            "description": "A integração não conseguiu descobrir a qual usuário pertence a chave de API de {host}, por isso ainda faz login com um método que o TrueNAS está removendo.\n\nAbra o menu da integração, escolha **Reconfigurar** e informe o nome de usuário (listado no TrueNAS ao lado da chave em Credentials > API Keys). Este aviso desaparece assim que o nome de usuário for conhecido."
         }
     },
     "exceptions": {
