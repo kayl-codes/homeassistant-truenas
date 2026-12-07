@@ -6936,14 +6936,24 @@ async def test_cleanup_upgrade_snapshots_warns_again_after_a_success(
     coord = _cleanup_coordinator(14, None)
     with caplog.at_level("WARNING", logger=coordinator_module.__name__):
         await coord.cleanup_upgrade_snapshots()  # fails -> warning 1
+        assert len(_cleanup_records(caplog)) == 1
         coord.last_snapshot_cleanup = datetime.now(UTC) - timedelta(hours=25)
         coord.api.query = AsyncMock(return_value=[])
         await coord.cleanup_upgrade_snapshots()  # recovers
+        assert len(_cleanup_records(caplog)) == 1
         coord.api.query = AsyncMock(return_value=None)
         coord.last_snapshot_cleanup = datetime.now(UTC) - timedelta(hours=25)
         await coord.cleanup_upgrade_snapshots()  # fails again -> warning 2
 
     assert len(_cleanup_records(caplog)) == 2
+
+
+def test_cleanup_upgrade_snapshots_limits_match_the_readme() -> None:
+    """The README promises these numbers, the other tests only follow them."""
+    assert coordinator_module._SNAPSHOT_DELETE_LIMIT == 20
+    assert coordinator_module._SNAPSHOT_DELETE_BUDGET == pytest.approx(30)
+    assert coordinator_module._SNAPSHOT_CLEANUP_INTERVAL == timedelta(hours=24)
+    assert coordinator_module._SNAPSHOT_CLEANUP_RETRY == timedelta(hours=1)
 
 
 @pytest.mark.parametrize("snapshots", [[], [_snap(_YOUNG_UPGRADE, 3)]])
