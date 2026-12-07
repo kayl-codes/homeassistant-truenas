@@ -8,6 +8,7 @@ entries are stood in with ``MagicMock``/``SimpleNamespace``.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -1695,11 +1696,76 @@ async def test_async_setup_entry_closes_api_on_first_refresh_failure() -> None:
     coordinator.async_config_entry_first_refresh = AsyncMock(
         side_effect=ConfigEntryNotReady("unreachable")
     )
+    order: list[str] = []
+    coordinator.stop_snapshot_cleanup = AsyncMock(
+        side_effect=lambda: order.append("stop_cleanup")
+    )
+    coordinator.api = SimpleNamespace(
+        close=AsyncMock(side_effect=lambda: order.append("close"))
+    )
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await async_setup_entry(hass, entry)
+
+    coordinator.api.close.assert_awaited_once()
+    # The clean-up task must be gone before the connection it uses is closed.
+    assert order == ["stop_cleanup", "close"]
+    assert not hasattr(entry, "runtime_data")
+
+
+async def test_async_setup_entry_closes_api_even_if_stopping_cleanup_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing clean-up stop must neither skip close() nor mask the retry.
+
+    The failure is logged as a stop error, not as a close error.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+    coordinator.stop_snapshot_cleanup = AsyncMock(side_effect=RuntimeError("boom"))
     coordinator.api = SimpleNamespace(close=AsyncMock())
 
     with (
         patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
         pytest.raises(ConfigEntryNotReady),
+    ):
+        await async_setup_entry(hass, entry)
+
+    coordinator.api.close.assert_awaited_once()
+    assert "Error stopping the snapshot clean-up" in caplog.text
+    assert "Error closing TrueNAS connection" not in caplog.text
+    assert not hasattr(entry, "runtime_data")
+
+
+async def test_async_setup_entry_cancelled_stop_is_not_replaced_by_close_error() -> (
+    None
+):
+    """A cancellation while stopping the clean-up still closes the API.
+
+    Even when close() then raises, the CancelledError must reach Home Assistant
+    instead of being swallowed into a ConfigEntryNotReady retry.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+    coordinator.stop_snapshot_cleanup = AsyncMock(side_effect=asyncio.CancelledError)
+    coordinator.api = SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("x")))
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(asyncio.CancelledError),
     ):
         await async_setup_entry(hass, entry)
 
@@ -1720,6 +1786,7 @@ async def test_async_setup_entry_first_refresh_failure_survives_close_error() ->
     coordinator.async_config_entry_first_refresh = AsyncMock(
         side_effect=ConfigEntryNotReady("unreachable")
     )
+    coordinator.stop_snapshot_cleanup = AsyncMock()
     coordinator.api = SimpleNamespace(
         close=AsyncMock(side_effect=RuntimeError("teardown boom"))
     )

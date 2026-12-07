@@ -725,6 +725,26 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_teardown_failed_setup(coordinator: TrueNASCoordinator) -> None:
+    """Stop the snapshot clean-up and close the API after a failed first refresh.
+
+    The clean-up task may already be running (the refresh starts it before its
+    last step can fail), so it is stopped before the connection it uses goes
+    away. Each step logs its own failure; ``close()`` runs even if stopping
+    raises or is cancelled, and a cancellation is never replaced by a
+    ``close()`` error.
+    """
+    try:
+        await coordinator.stop_snapshot_cleanup()
+    except Exception:
+        _LOGGER.exception("Error stopping the snapshot clean-up after failed setup")
+    finally:
+        try:
+            await coordinator.api.close()
+        except Exception:
+            _LOGGER.exception("Error closing TrueNAS connection after failed setup")
+
+
 # ---------------------------
 #   async_setup_entry
 # ---------------------------
@@ -740,12 +760,9 @@ async def async_setup_entry(
         # point, but runtime_data (which async_unload_entry needs to find the
         # coordinator) is only set below, after first refresh succeeds -- so a
         # failed first refresh would otherwise leak the open connection on
-        # every retry. Guard close() itself so a teardown hiccup can't mask
-        # the ConfigEntryNotReady HA needs to see in order to schedule a retry.
-        try:
-            await coordinator.api.close()
-        except Exception:
-            _LOGGER.exception("Error closing TrueNAS connection after failed setup")
+        # every retry. The teardown is guarded so a hiccup can't mask the
+        # ConfigEntryNotReady HA needs to see in order to schedule a retry.
+        await _async_teardown_failed_setup(coordinator)
         raise
     config_entry.runtime_data = coordinator
     migrate_entry_identity_namespace(hass, config_entry)
