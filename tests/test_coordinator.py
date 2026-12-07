@@ -108,8 +108,10 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._snapshot_cleanup_failing = False
     coord._snapshot_delete_failed = set()
     coord.host = "truenas.local"
+    coord._api_key = "test-api-key"
     coord._version = None
     coord._version_parse_warned = False
+    coord._username_unknown = False
     coord._poisoned_certificate_commons = set()
     coord._systemstats_stale_graphs_logged = frozenset()
     coord._system_info = None
@@ -1862,11 +1864,13 @@ async def test_async_ensure_connected_raises_update_failed_on_other_error() -> N
 
 async def test_async_ensure_connected_succeeds() -> None:
     coord = _bare_coordinator()
+    coord._store_learned_username = MagicMock()
     coord.api = MagicMock()
-    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=True)
     await coord._async_ensure_connected()  # must not raise
+    # Also for an entry with a username: that call withdraws the Repairs issue.
+    coord._store_learned_username.assert_called_once_with()
 
 
 def _coordinator_with_entry_data(data: dict[str, object]) -> TrueNASCoordinator:
@@ -1874,21 +1878,24 @@ def _coordinator_with_entry_data(data: dict[str, object]) -> TrueNASCoordinator:
     coord = _bare_coordinator()
     coord.api = MagicMock()
     coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
     coord.config_entry.data = data
+    coord._api_key = data.get(CONF_API_KEY)
     coord.hass = MagicMock()
     return coord
 
 
 def test_store_learned_username_saves_it_in_the_entry() -> None:
     """An entry without a username keeps what the login learned (issue #242)."""
-    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    data = {CONF_HOST: "truenas.local", CONF_API_KEY: "test-api-key"}
+    coord = _coordinator_with_entry_data(data)
     coord.api.username = "Claude"
 
     coord._store_learned_username()
 
     coord.hass.config_entries.async_update_entry.assert_called_once_with(
         coord.config_entry,
-        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+        data={**data, CONF_USERNAME: "Claude"},
     )
 
 
@@ -1913,6 +1920,45 @@ def test_store_learned_username_leaves_the_entry_alone(
     coord._store_learned_username()
 
     coord.hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("learned", [None, "Claude"])
+def test_store_learned_username_ignores_a_removed_entry(learned: str | None) -> None:
+    """A login finishing after removal must not bring the Repairs issue back."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.hass.config_entries.async_get_entry.return_value = None
+    coord.api.username = learned
+
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._store_learned_username()
+
+    coord.hass.config_entries.async_get_entry.assert_called_once_with("entry1")
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+    create_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("learned", [None, "Claude"])
+@pytest.mark.parametrize(
+    ("key", "value"), [(CONF_HOST, "other.local"), (CONF_API_KEY, "other-key")]
+)
+def test_store_learned_username_ignores_a_login_for_old_settings(
+    key: str, value: str, learned: str | None
+) -> None:
+    """Reconfigure writes the entry before the old coordinator is unloaded."""
+    data = {CONF_HOST: "truenas.local", CONF_API_KEY: "test-api-key"}
+    coord = _coordinator_with_entry_data(data)
+    coord.config_entry.data = {**data, key: value}
+    coord.api.username = learned
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._store_learned_username()
+
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1958,10 +2004,36 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
         ),
         patch.object(coordinator_module, "TrueNASAPI") as api_cls,
         patch.object(coordinator_module, "TrueNASState"),
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        hass = SimpleNamespace(data={})
+        coord = TrueNASCoordinator(hass, entry)
+
+    assert api_cls.call_args.kwargs["username"] == "admin"
+    assert coord._username_unknown is False
+    assert (coord.host, coord._api_key) == ("truenas.local", "key1")
+    # Withdrawn at setup already: TrueNAS may be unreachable after Reconfigure.
+    delete_mock.assert_called_once_with(hass, DOMAIN, "username_unknown_entry1")
+
+
+@pytest.mark.parametrize("stored", [{}, {CONF_USERNAME: ""}])
+def test_init_keeps_the_username_issue_without_a_stored_username(
+    stored: dict[str, str],
+) -> None:
+    entry = _config_entry_stub()
+    entry.options = {}
+    entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True, **stored}
+    with (
+        patch.object(
+            coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
+        ),
+        patch.object(coordinator_module, "TrueNASAPI"),
+        patch.object(coordinator_module, "TrueNASState"),
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
         TrueNASCoordinator(SimpleNamespace(data={}), entry)
 
-    assert api_cls.call_args.kwargs["username"] == "admin"
+    delete_mock.assert_not_called()
 
 
 def test_store_learned_username_warns_when_the_login_learned_nothing(
@@ -1971,11 +2043,124 @@ def test_store_learned_username_warns_when_the_login_learned_nothing(
     coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
     coord.api.username = None
 
-    with caplog.at_level("WARNING", logger=coordinator_module.__name__):
+    with (
+        caplog.at_level("WARNING", logger=coordinator_module.__name__),
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
         coord._store_learned_username()
 
     assert "enter the username under Reconfigure" in caplog.text
     coord.hass.config_entries.async_update_entry.assert_not_called()
+    delete_mock.assert_not_called()
+    create_mock.assert_called_once()
+    args, kwargs = create_mock.call_args
+    assert args == (coord.hass, DOMAIN, "username_unknown_entry1")
+    assert kwargs["is_fixable"] is False
+    assert kwargs["severity"] == coordinator_module.ir.IssueSeverity.WARNING
+    assert kwargs["translation_key"] == "username_unknown"
+    assert kwargs["translation_placeholders"] == {"host": "truenas.local"}
+
+
+@pytest.mark.parametrize(
+    ("stored", "learned"),
+    [
+        pytest.param("Claude", None, id="entered under Reconfigure"),
+        pytest.param(None, "Claude", id="looked up by a later login"),
+    ],
+)
+def test_store_learned_username_withdraws_the_issue_once_known(
+    stored: str | None, learned: str | None
+) -> None:
+    data = {CONF_HOST: "truenas.local"}
+    if stored:
+        data[CONF_USERNAME] = stored
+    coord = _coordinator_with_entry_data(data)
+    coord.api.username = learned
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._store_learned_username()
+
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(coord.hass, DOMAIN, "username_unknown_entry1")
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_username_issue_is_tied_to_the_entry_where_supported(
+    monkeypatch: pytest.MonkeyPatch, supported: bool
+) -> None:
+    monkeypatch.setattr(
+        coordinator_module, "_ISSUE_SUPPORTS_CONFIG_ENTRY_ID", supported
+    )
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.api.username = None
+
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._store_learned_username()
+
+    kwargs = create_mock.call_args.kwargs
+    assert kwargs.get("config_entry_id") == ("entry1" if supported else None)
+    assert ("config_entry_id" in kwargs) is supported
+
+
+@pytest.mark.parametrize(
+    "connected",
+    [
+        pytest.param(True, id="still connected"),
+        pytest.param(False, id="connection gone again"),
+    ],
+)
+async def test_username_learned_by_a_reconnect_elsewhere_is_picked_up(
+    connected: bool,
+) -> None:
+    """api.query() reconnects on its own, past the coordinator's connect path."""
+    coord = _coordinator_with_entry_data({CONF_HOST: "truenas.local"})
+    coord.api.connected = MagicMock(return_value=connected)
+    coord.api.connect = AsyncMock(return_value=False)
+    coord._set_connection_failing = MagicMock()
+    coord._connection_failing = True
+    coord._connection_failing_error = coord.api.error = "ERR_CONNECTION_REFUSED"
+    coord._expected_disconnect_reason = None
+    coord._expected_disconnect_deadline = None
+    coord.api.username = None
+    coord._note_connection_recovered = MagicMock()
+
+    async def poll() -> None:
+        if connected:
+            await coord._async_ensure_connected()
+            return
+        # Without a connection the poll fails after the pick-up.
+        with pytest.raises(coordinator_module.UpdateFailed):
+            await coord._async_ensure_connected()
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._store_learned_username()
+        await poll()  # unknown: no second notice
+        coord.api.username = "Claude"
+        await poll()
+        await poll()
+
+    create_mock.assert_called_once()
+    delete_mock.assert_called_once_with(coord.hass, DOMAIN, "username_unknown_entry1")
+    coord.hass.config_entries.async_update_entry.assert_called_once_with(
+        coord.config_entry,
+        data={CONF_HOST: "truenas.local", CONF_USERNAME: "Claude"},
+    )
+
+
+def test_username_issue_has_its_texts() -> None:
+    strings = json.loads(
+        (Path(coordinator_module.__file__).parent / "strings.json").read_text("utf-8")
+    )
+    issue = strings["issues"][coordinator_module.ISSUE_USERNAME_UNKNOWN]
+    assert "{host}" in issue["title"]
+    assert "{host}" in issue["description"]
 
 
 async def test_async_ensure_connected_does_not_store_a_username_on_failure() -> None:
@@ -2119,8 +2304,8 @@ async def test_async_ensure_connected_recovers_via_reconnect_without_flapping(
     genuinely new failure would be silently deduped to DEBUG forever.
     """
     coord = _bare_coordinator()
+    coord._store_learned_username = MagicMock()
     coord.api = MagicMock()
-    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=False)
     coord.api.error = "ERR_LOST_QUERY"
@@ -2225,8 +2410,8 @@ async def test_note_expected_disconnect_recovers_on_first_attempt(
     fast-recovery case gets no log at all. See Sourcery's review on PR #153.
     """
     coord = _bare_coordinator()
+    coord._store_learned_username = MagicMock()
     coord.api = MagicMock()
-    coord.api.username = None
     coord.api.connected = MagicMock(return_value=False)
     coord.api.connect = AsyncMock(return_value=True)
     coord.host = "truenas.local"

@@ -45,6 +45,7 @@ from custom_components.truenas_ce import (
     _reset_entity_unit,
     _reset_stale_forced_unit,
     _resolve_config_entry,
+    async_remove_entry,
     async_setup,
     async_setup_entry,
     async_unload_entry,
@@ -1783,6 +1784,16 @@ async def test_async_setup_entry_refresh_listener_dispatches_update_signal() -> 
     dispatch_mock.assert_called_once_with(
         hass, init_module.SIGNAL_UPDATE_SENSORS, coordinator
     )
+
+
+async def test_async_remove_entry_withdraws_the_username_issue() -> None:
+    """Home Assistant before 2026.11 would keep the issue of a removed entry."""
+    hass = MagicMock()
+
+    with patch.object(init_module.ir, "async_delete_issue") as delete_mock:
+        await async_remove_entry(hass, _config_entry(entry_id="e1"))
+
+    delete_mock.assert_called_once_with(hass, DOMAIN, "username_unknown_e1")
 
 
 async def test_async_unload_entry_stops_coordinator_on_success() -> None:

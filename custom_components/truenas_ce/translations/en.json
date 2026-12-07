@@ -180,6 +180,10 @@
                     }
                 }
             }
+        },
+        "username_unknown": {
+            "title": "Username of the TrueNAS API key unknown ({host})",
+            "description": "The integration could not look up which user owns the API key for {host}, so it still logs in with a method TrueNAS is removing.\n\nOpen the integration's menu, choose **Reconfigure** and enter the username (listed next to the key under Credentials > API Keys in TrueNAS). This notice disappears once the username is known."
         }
     },
     "exceptions": {

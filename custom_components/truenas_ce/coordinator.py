@@ -72,6 +72,7 @@ from .const import (
     ISSUE_LEGACY_ENTRY_ORPHANED,
     ISSUE_MIGRATION_ROLLBACK,
     ISSUE_STATISTICS_ORPHANED,
+    ISSUE_USERNAME_UNKNOWN,
     LEGACY_DOMAIN,
     MAX_SNAPSHOT_RETENTION_DAYS,
     MIGRATION_LEGACY_ENTRY_ID,
@@ -104,6 +105,12 @@ def _supports_config_entry_id(func: Callable[..., Any]) -> bool:
 # Home Assistant 2026.11+ accepts config_entry_id on async_create_issue and removes
 # the issue together with the entry; older releases raise TypeError on that keyword.
 _ISSUE_SUPPORTS_CONFIG_ENTRY_ID = _supports_config_entry_id(ir.async_create_issue)
+
+
+def username_issue_id(entry_id: str) -> str:
+    """Return the per-entry Repairs issue id for an unknown API key owner."""
+    return f"{ISSUE_USERNAME_UNKNOWN}_{entry_id}"
+
 
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
@@ -943,6 +950,19 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._expected_disconnect_reason: str | None = None
         self._expected_disconnect_deadline: datetime | None = None
 
+        # Set while the last login left the API key's owner unknown; see
+        # _store_learned_username.
+        self._username_unknown = False
+        # With self.host, what a login's result belongs to; see
+        # _login_is_outdated.
+        self._api_key = config_entry.data[CONF_API_KEY]
+        # Reconfigure may have saved a username while the reloaded entry cannot
+        # connect, so withdrawing the notice must not wait for a login.
+        if config_entry.data.get(CONF_USERNAME):
+            ir.async_delete_issue(
+                hass, DOMAIN, username_issue_id(config_entry.entry_id)
+            )
+
         # Orphaned recorder statistic_ids (no live entity) detected each poll.
         self.orphaned_statistics: list[str] = []
         # Whether the old "truenas" integration's files are installed; None
@@ -1065,23 +1085,70 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         the next start log in with ``auth.login_ex``, which TrueNAS keeps,
         instead of ``auth.login_with_api_key``, which it is removing. No reload
         follows: the entry has no update listener for data changes.
+
+        A login that learns nothing raises a Repairs issue, withdrawn by the
+        next one that has a username, whether looked up or entered by the user.
         """
-        if self.config_entry.data.get(CONF_USERNAME):
+        if self._login_is_outdated():
+            _LOGGER.debug("Ignoring a login for a removed or changed config entry")
             return
-        username = self.api.username
-        if not username:
-            _LOGGER.warning(
-                "TrueNAS %s: could not look up the user that owns the API key, "
-                "so the login still uses a method TrueNAS is removing; enter "
-                "the username under Reconfigure (the lookup is also retried "
-                "after the next reconnect)",
-                self.host,
+        issue_id = username_issue_id(self.config_entry.entry_id)
+        if not self.config_entry.data.get(CONF_USERNAME):
+            username = self.api.username
+            if not username:
+                _LOGGER.warning(
+                    "TrueNAS %s: could not look up the user that owns the API key, "
+                    "so the login still uses a method TrueNAS is removing; enter "
+                    "the username under Reconfigure (the lookup is also retried "
+                    "after the next reconnect)",
+                    self.host,
+                )
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=ISSUE_USERNAME_UNKNOWN,
+                    translation_placeholders={"host": self.host},
+                    **self._issue_entry_kwargs(),
+                )
+                self._username_unknown = True
+                return
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={**self.config_entry.data, CONF_USERNAME: username},
             )
-            return
-        self.hass.config_entries.async_update_entry(
-            self.config_entry,
-            data={**self.config_entry.data, CONF_USERNAME: username},
-        )
+        ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        self._username_unknown = False
+
+    def _login_is_outdated(self) -> bool:
+        """Whether the entry is gone or now holds another host or API key.
+
+        Neither cancels a requested refresh, so its login may finish afterwards,
+        and what it learned then says nothing about the entry any more.
+        """
+        if not self.hass.config_entries.async_get_entry(self.config_entry.entry_id):
+            return True
+        data = self.config_entry.data
+        current = (data.get(CONF_HOST), data.get(CONF_API_KEY))
+        return current != (self.host, self._api_key)
+
+    def _pick_up_learned_username(self) -> None:
+        """Store an owner learned by a login the coordinator did not see.
+
+        api.query() reconnects on its own, so a login that learned the owner may
+        never have passed _store_learned_username. Storing it needs no
+        connection: the one that learned it may be gone again.
+        """
+        if self._username_unknown and self.api.username:
+            self._store_learned_username()
+
+    def _issue_entry_kwargs(self) -> dict[str, Any]:
+        """Tie a Repairs issue to this entry where Home Assistant supports it."""
+        if _ISSUE_SUPPORTS_CONFIG_ENTRY_ID:
+            return {"config_entry_id": self.config_entry.entry_id}
+        return {}
 
     # ---------------------------
     #   _async_ensure_connected
@@ -1108,6 +1175,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         instead -- that path is rare enough not to warrant its own
         bookkeeping here.
         """
+        self._pick_up_learned_username()
+
         if self.api.connected():
             self._note_connection_recovered()
             return
@@ -1558,11 +1627,6 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Create or clear the Repairs issue based on the current orphan state."""
         ignored = self.config_entry.options.get(CONF_STATISTICS_CLEANUP_IGNORED, False)
         if self.orphaned_statistics and not ignored:
-            extra: dict[str, Any] = (
-                {"config_entry_id": self.config_entry.entry_id}
-                if _ISSUE_SUPPORTS_CONFIG_ENTRY_ID
-                else {}
-            )
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -1571,7 +1635,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_STATISTICS_ORPHANED,
                 translation_placeholders={"count": str(len(self.orphaned_statistics))},
-                **extra,
+                **self._issue_entry_kwargs(),
             )
         else:
             ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
