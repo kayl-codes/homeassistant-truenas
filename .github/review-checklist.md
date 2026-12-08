@@ -32,7 +32,7 @@ Use this file as a review checklist. Flag a violation only when the diff actuall
 ## Cancellation and teardown
 
 - [ ] **A re-raised `CancelledError` does not skip the caller's clean-up.**
-  When a teardown helper re-raises a cancellation (or an `await` lets one through), check every caller: all statements after that line are skipped unless they are in a `finally`. In #257 a cancelled unload skipped `del config_entry.runtime_data` and the removal of the persisted connection-failing marker, so a stopped coordinator stayed reachable (see `async_unload_entry` in `__init__.py`). Test the cancelled path and assert that the caller's clean-up still ran.
+  When a teardown helper re-raises a cancellation (or an `await` lets one through), check every caller that lets it propagate: the statements after that line are skipped, and only a `finally` or an `except asyncio.CancelledError` handler still runs (`except Exception` does not catch it). In #257 a cancelled unload skipped `del config_entry.runtime_data` and the removal of the persisted connection-failing marker, so a stopped coordinator stayed reachable (see `async_unload_entry` in `__init__.py`). Test the cancelled path and assert that the caller's clean-up still ran.
 
 ## Tests
 
