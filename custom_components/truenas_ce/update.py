@@ -359,17 +359,25 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         """
         if not self._data.get("update_available"):
             return None
-        summary = await self.coordinator.api.query(
-            "app.upgrade_summary", [self._data["id"]]
-        )
-        if summary is None:
+        # ``_data`` follows the coordinator and may be replaced (upgrade done,
+        # app removed) while the query is in flight: read what is needed first
+        # so the versions shown match the summary that was asked for.
+        app_id = self._data["id"]
+        installed = self._data.get("human_version")
+        summary = await self.coordinator.api.query("app.upgrade_summary", [app_id])
+        if not isinstance(summary, dict):
+            reason = self.coordinator.api.error or (
+                "no data"
+                if summary is None
+                else f"unexpected {type(summary).__name__} response"
+            )
             _LOGGER.debug(
                 "No upgrade summary for app %s on %s: %s",
-                self._data["id"],
+                app_id,
                 self.coordinator.host,
-                self.coordinator.api.error or "no data",
+                reason,
             )
-        return _app_release_notes(self._data.get("human_version"), summary)
+        return _app_release_notes(installed, summary)
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any

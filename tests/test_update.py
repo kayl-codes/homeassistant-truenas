@@ -1265,14 +1265,67 @@ async def test_app_update_async_release_notes_log_falls_back_to_no_data(
     ]
 
 
+@pytest.mark.parametrize(
+    ("summary", "error", "reason"),
+    [
+        ([], "", "unexpected list response"),
+        ("oops", "", "unexpected str response"),
+        (0, "", "unexpected int response"),
+        ([], "boom", "boom"),
+    ],
+)
 async def test_app_update_async_release_notes_none_for_non_dict_summary(
+    caplog: pytest.LogCaptureFixture, summary: object, error: str, reason: str
+) -> None:
+    update = _make_app_update({"id": "unifi", "update_available": True})
+    update.coordinator.api.query = AsyncMock(return_value=summary)
+    update.coordinator.api.error = error
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        assert await update.async_release_notes() is None
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (
+            logging.DEBUG,
+            f"No upgrade summary for app unifi on {update.coordinator.host}: {reason}",
+        )
+    ]
+
+
+async def test_app_update_async_release_notes_use_versions_read_before_query() -> None:
+    update = _make_app_update(
+        {"id": "unifi", "update_available": True, "human_version": "1.0_1.0"}
+    )
+
+    async def _query(*_args: object) -> dict[str, str]:
+        # The coordinator refreshes while the query is in flight: the app is
+        # now on the new version and no longer has a pending update.
+        update.coordinator.data["app"]["a1"] = {
+            "id": "unifi",
+            "update_available": False,
+            "human_version": "1.0_1.1",
+        }
+        update._refresh_data()
+        return {"upgrade_human_version": "1.0_1.1", "changelog": "notes"}
+
+    update.coordinator.api.query = AsyncMock(side_effect=_query)
+    assert await update.async_release_notes() == "`1.0_1.0` → `1.0_1.1`\n\nnotes"
+
+
+async def test_app_update_async_release_notes_survive_app_removed_during_query(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     update = _make_app_update({"id": "unifi", "update_available": True})
-    update.coordinator.api.query = AsyncMock(return_value=[])
+
+    async def _query(*_args: object) -> None:
+        update.coordinator.data["app"].pop("a1")
+        update._refresh_data()
+
+    update.coordinator.api.query = AsyncMock(side_effect=_query)
+    update.coordinator.api.error = ""
     with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
         assert await update.async_release_notes() is None
-    assert "No upgrade summary" not in caplog.text
+    assert [r.getMessage() for r in caplog.records] == [
+        f"No upgrade summary for app unifi on {update.coordinator.host}: no data"
+    ]
 
 
 async def test_app_update_async_release_notes_fetches_again_on_every_call() -> None:
