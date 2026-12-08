@@ -57,7 +57,7 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 - On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
   TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
   Assistant versions keep the previous behaviour. (#244)
-- **aiotruenas 1.10.0 or later is required.** According to its release notes, the library also
+- **aiotruenas 1.11.0 or later is required.** According to its release notes, 1.10.0 also
   keeps the API key out of the websockets DEBUG log and no longer raises on TrueNAS 25.04, where
   the directory-service method does not exist. (#247)
 
