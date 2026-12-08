@@ -104,7 +104,10 @@ def _app_release_notes(installed: Any, summary: Any) -> str | None:
     """Render ``app.upgrade_summary`` as release notes, or ``None`` if empty.
 
     Shows the human versions (application plus catalog version) of the
-    installed and the target release, followed by the changelog text.
+    installed and the target release, followed by the changelog text. The
+    target is preferably the latest release, which is what the install
+    action upgrades to (``app_version="latest"``); TrueNAS reports a missing version as
+    ``unknown``, which is never shown.
     """
     if not isinstance(summary, dict):
         return None
@@ -112,10 +115,10 @@ def _app_release_notes(installed: Any, summary: Any) -> str | None:
         (
             value.strip()
             for value in (
-                summary.get("upgrade_human_version"),
                 summary.get("latest_human_version"),
+                summary.get("upgrade_human_version"),
             )
-            if isinstance(value, str) and value.strip()
+            if isinstance(value, str) and value.strip() not in ("", "unknown")
         ),
         None,
     )
