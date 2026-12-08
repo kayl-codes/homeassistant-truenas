@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import re
 from logging import DEBUG, WARNING, getLogger
 from time import monotonic
 from typing import Any
@@ -81,6 +83,36 @@ _RESTART_SKIPPED_SUPERSEDED = (
 )
 
 
+# One DNS label: letters, digits and inner hyphens (underscore is common in
+# internal names), at most 63 characters.
+_HOST_LABEL = r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?"
+_DNS_NAME = re.compile(rf"{_HOST_LABEL}(?:\.{_HOST_LABEL})*\.?", re.IGNORECASE)
+_NUMERIC_HOST = re.compile(r"[0-9.]+")
+
+
+def _is_valid_host(host: str) -> bool:
+    """Return whether ``host`` is an IP address or a syntactically valid DNS name.
+
+    Internationalised names are checked in their punycode form. A dotted string
+    of digits that is no IPv4 address (``999.999.999.999``) is not a name.
+    """
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return True
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:  # empty or over-long label
+        return False
+    return (
+        len(ascii_host) <= 253
+        and _NUMERIC_HOST.fullmatch(ascii_host) is None
+        and _DNS_NAME.fullmatch(ascii_host) is not None
+    )
+
+
 def _http_url(value: Any) -> str | None:
     """Return ``value`` if it is an http(s) URL, else ``None``.
 
@@ -96,7 +128,10 @@ def _http_url(value: Any) -> str | None:
         _ = parts.port
     except ValueError:  # e.g. an unterminated IPv6 literal such as "http://[::1"
         return None
-    is_web = parts.scheme in ("http", "https") and bool(parts.hostname)
+    host = parts.hostname
+    is_web = (
+        parts.scheme in ("http", "https") and host is not None and _is_valid_host(host)
+    )
     return text if is_web else None
 
 
@@ -106,8 +141,8 @@ def _app_release_notes(installed: Any, summary: Any) -> str | None:
     Shows the human versions (application plus catalog version) of the
     installed and the target release, followed by the changelog text. The
     target is preferably the latest release, which is what the install
-    action upgrades to (``app_version="latest"``); TrueNAS reports a missing version as
-    ``unknown``, which is never shown.
+    action upgrades to (``app_version="latest"``). TrueNAS reports a missing
+    version as ``unknown``, which is never shown.
     """
     if not isinstance(summary, dict):
         return None
