@@ -2036,6 +2036,25 @@ async def test_async_unload_entry_logs_a_failing_close_and_cancel_still_wins(
     assert "gone" in caplog.text
 
 
+async def test_async_unload_entry_drops_the_entry_state_when_cancelled() -> None:
+    """After a cancelled teardown runtime_data and the marker are dropped too."""
+    coordinator = _stoppable_coordinator(stop_snapshot_cleanup=asyncio.CancelledError)
+    hass = MagicMock()
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    entry = _config_entry(entry_id="e1")
+    entry.runtime_data = coordinator
+
+    with (
+        patch.object(init_module, "get_truenas_coordinator", return_value=coordinator),
+        patch.object(init_module, "clear_persisted_connection_failing") as clear,
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await async_unload_entry(hass, entry)
+
+    assert not hasattr(entry, "runtime_data")
+    clear.assert_called_once_with(hass, "e1")
+
+
 async def test_async_unload_entry_clears_persisted_connection_failing() -> None:
     """Unloading a LOADED entry frees its persisted _connection_failing marker.
 

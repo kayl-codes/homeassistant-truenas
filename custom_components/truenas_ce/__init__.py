@@ -861,11 +861,15 @@ async def async_unload_entry(
         config_entry, PLATFORMS
     ):
         coordinator = get_truenas_coordinator(config_entry)
-        if coordinator is not None:
-            await _async_stop_coordinator(coordinator)
-        if hasattr(config_entry, "runtime_data"):
-            del config_entry.runtime_data
-        clear_persisted_connection_failing(hass, config_entry.entry_id)
+        try:
+            if coordinator is not None:
+                await _async_stop_coordinator(coordinator)
+        finally:
+            # Also on a cancelled unload: every stop and the close have been
+            # attempted, so runtime_data must not keep handing out the coordinator.
+            if hasattr(config_entry, "runtime_data"):
+                del config_entry.runtime_data
+            clear_persisted_connection_failing(hass, config_entry.entry_id)
 
     return unload_ok
 
