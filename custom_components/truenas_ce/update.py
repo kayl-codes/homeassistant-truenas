@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import re
 from logging import DEBUG, WARNING, getLogger
 from time import monotonic
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.components import persistent_notification
 from homeassistant.components.update import (
@@ -78,6 +81,94 @@ _RESTART_SKIPPED_ADOPTED = (
 _RESTART_SKIPPED_SUPERSEDED = (
     "A newer update of the app was started meanwhile, so the app was left untouched."
 )
+
+
+# One DNS label: letters, digits and inner hyphens (underscore is common in
+# internal names), at most 63 characters.
+_HOST_LABEL = r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?"
+_DNS_NAME = re.compile(rf"{_HOST_LABEL}(?:\.{_HOST_LABEL})*\.?", re.IGNORECASE)
+_NUMERIC_HOST = re.compile(r"[0-9.]+")
+
+
+def _is_valid_host(host: str) -> bool:
+    """Return whether ``host`` is an IP address or a syntactically valid DNS name.
+
+    Internationalised names are checked in their punycode form. A dotted string
+    of digits that is no IPv4 address (``999.999.999.999``) is not a name.
+    """
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return True
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:  # empty or over-long label
+        return False
+    return (
+        len(ascii_host) <= 253
+        and _NUMERIC_HOST.fullmatch(ascii_host) is None
+        and _DNS_NAME.fullmatch(ascii_host) is not None
+    )
+
+
+def _http_url(value: Any) -> str | None:
+    """Return ``value`` if it is an http(s) URL, else ``None``.
+
+    TrueNAS reports a missing changelog link as ``unknown``; anything that is
+    not a web link must not reach the release-notes link of the dialog.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    try:
+        parts = urlsplit(text)
+        # ``port`` raises for a non-numeric or out-of-range port.
+        _ = parts.port
+    except ValueError:  # e.g. an unterminated IPv6 literal such as "http://[::1"
+        return None
+    host = parts.hostname
+    is_web = (
+        parts.scheme in ("http", "https") and host is not None and _is_valid_host(host)
+    )
+    return text if is_web else None
+
+
+def _app_release_notes(installed: Any, summary: Any) -> str | None:
+    """Render ``app.upgrade_summary`` as release notes, or ``None`` if empty.
+
+    Shows the human versions (application plus catalog version) of the
+    installed and the target release, followed by the changelog text. The
+    target is preferably the latest release, which is what the install
+    action upgrades to (``app_version="latest"``). TrueNAS reports a missing
+    version as ``unknown``, which is never shown.
+    """
+    if not isinstance(summary, dict):
+        return None
+    target = next(
+        (
+            value.strip()
+            for value in (
+                summary.get("latest_human_version"),
+                summary.get("upgrade_human_version"),
+            )
+            if isinstance(value, str) and value.strip() not in ("", "unknown")
+        ),
+        None,
+    )
+    changelog = summary.get("changelog")
+    if changelog is not None and not isinstance(changelog, str):
+        _LOGGER.debug(
+            "Ignoring app upgrade changelog of unexpected type %s",
+            type(changelog).__name__,
+        )
+    parts: list[str] = []
+    if installed and installed != "unknown" and target:
+        parts.append(f"`{installed}` → `{target}`")
+    if isinstance(changelog, str) and changelog.strip():
+        parts.append(changelog.strip())
+    return "\n\n".join(parts) or None
 
 
 def summarize_job_error(error: Any) -> str:
@@ -239,6 +330,7 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
             UpdateEntityFeature.INSTALL
             | UpdateEntityFeature.PROGRESS
             | UpdateEntityFeature.BACKUP
+            | UpdateEntityFeature.RELEASE_NOTES
         )
         # While > 0, install flows own their jobs (see _watch_adopted_upgrade).
         self._installs_in_flight = 0
@@ -297,6 +389,41 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         if not latest or latest in ("unknown", installed):
             return f"{installed} (image update)" if installed else "image update"
         return latest
+
+    @property
+    def release_url(self) -> str | None:
+        """Link to the application's changelog, if the catalog provides one."""
+        return _http_url(self._data.get("changelog_url"))
+
+    async def async_release_notes(self) -> str | None:
+        """Return the human versions and changelog of the pending update.
+
+        Fetched on demand, when the update dialog is opened, so the regular
+        poll does not pay for ``app.upgrade_summary``. ``None`` (no notes) if
+        no update is pending or TrueNAS cannot provide a summary, e.g. for
+        a custom app that only has an image update.
+        """
+        if not self._data.get("update_available"):
+            return None
+        # ``_data`` follows the coordinator and may be replaced (upgrade done,
+        # app removed) while the query is in flight: read what is needed first
+        # so the versions shown match the summary that was asked for.
+        app_id = self._data["id"]
+        installed = self._data.get("human_version")
+        summary = await self.coordinator.api.query("app.upgrade_summary", [app_id])
+        if not isinstance(summary, dict):
+            reason = self.coordinator.api.error or (
+                "no data"
+                if summary is None
+                else f"unexpected {type(summary).__name__} response"
+            )
+            _LOGGER.debug(
+                "No upgrade summary for app %s on %s: %s",
+                app_id,
+                self.coordinator.host,
+                reason,
+            )
+        return _app_release_notes(installed, summary)
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
