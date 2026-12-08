@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from logging import getLogger
 from typing import Any
@@ -14,7 +15,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -725,6 +726,26 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_teardown_failed_setup(coordinator: TrueNASCoordinator) -> None:
+    """Stop the snapshot clean-up and close the API after a failed first refresh.
+
+    The clean-up task may already be running (the refresh starts it before its
+    last step can fail), so it is stopped before the connection it uses goes
+    away. Each step logs its own failure; ``close()`` runs even if stopping
+    raises or is cancelled, and a cancellation is never replaced by a
+    ``close()`` error.
+    """
+    try:
+        await coordinator.stop_snapshot_cleanup()
+    except Exception:
+        _LOGGER.exception("Error stopping the snapshot clean-up after failed setup")
+    finally:
+        try:
+            await coordinator.api.close()
+        except Exception:
+            _LOGGER.exception("Error closing TrueNAS connection after failed setup")
+
+
 # ---------------------------
 #   async_setup_entry
 # ---------------------------
@@ -735,17 +756,16 @@ async def async_setup_entry(
     coordinator = TrueNASCoordinator(hass, config_entry)
     try:
         await coordinator.async_config_entry_first_refresh()
-    except ConfigEntryNotReady:
+    except BaseException:
         # _async_ensure_connected() opens the websocket before this failure
         # point, but runtime_data (which async_unload_entry needs to find the
         # coordinator) is only set below, after first refresh succeeds -- so a
         # failed first refresh would otherwise leak the open connection on
-        # every retry. Guard close() itself so a teardown hiccup can't mask
-        # the ConfigEntryNotReady HA needs to see in order to schedule a retry.
-        try:
-            await coordinator.api.close()
-        except Exception:
-            _LOGGER.exception("Error closing TrueNAS connection after failed setup")
+        # every retry. Whatever ends the refresh (ConfigEntryNotReady, a
+        # rejected key, a cancelled setup) leaves the clean-up task and the
+        # connection to be released here. The teardown is guarded so a hiccup
+        # can't mask the exception HA needs to see (e.g. to schedule a retry).
+        await _async_teardown_failed_setup(coordinator)
         raise
     config_entry.runtime_data = coordinator
     migrate_entry_identity_namespace(hass, config_entry)
@@ -792,6 +812,43 @@ async def async_setup_entry(
     return True
 
 
+async def _async_stop_coordinator(coordinator: TrueNASCoordinator) -> None:
+    """Stop the coordinator's background work and close its connection.
+
+    Every step runs even when another one fails or Home Assistant cancels the
+    unload meanwhile (the clean-up stop waits for its task): the platforms are
+    already unloaded, so a skipped stop would leave a consumer running and a
+    skipped close the connection open. A failure is logged and a cancellation
+    is raised again once everything has run.
+    """
+    stops = (
+        coordinator.stop_snapshot_cleanup,
+        coordinator.stop_app_stats,
+        coordinator.stop_alerts,
+        coordinator.stop_service_push,
+        coordinator.stop_pool_push,
+        coordinator.stop_cloudsync_push,
+        coordinator.stop_replication_push,
+        coordinator.stop_rsync_push,
+        coordinator.stop_vm_push,
+        coordinator.stop_container_push,
+        coordinator.stop_app_push,
+        coordinator.api.close,
+    )
+    cancelled: asyncio.CancelledError | None = None
+    for stop in stops:
+        try:
+            await stop()
+        except asyncio.CancelledError as err:  # NOSONAR re-raised after the loop
+            cancelled = cancelled or err
+        except Exception:
+            _LOGGER.exception(
+                "Error during TrueNAS unload step %s", getattr(stop, "__name__", "?")
+            )
+    if cancelled is not None:
+        raise cancelled
+
+
 # ---------------------------
 #   async_unload_entry
 # ---------------------------
@@ -804,21 +861,15 @@ async def async_unload_entry(
         config_entry, PLATFORMS
     ):
         coordinator = get_truenas_coordinator(config_entry)
-        if coordinator is not None:
-            await coordinator.stop_app_stats()
-            await coordinator.stop_alerts()
-            await coordinator.stop_service_push()
-            await coordinator.stop_pool_push()
-            await coordinator.stop_cloudsync_push()
-            await coordinator.stop_replication_push()
-            await coordinator.stop_rsync_push()
-            await coordinator.stop_vm_push()
-            await coordinator.stop_container_push()
-            await coordinator.stop_app_push()
-            await coordinator.api.close()
-        if hasattr(config_entry, "runtime_data"):
-            del config_entry.runtime_data
-        clear_persisted_connection_failing(hass, config_entry.entry_id)
+        try:
+            if coordinator is not None:
+                await _async_stop_coordinator(coordinator)
+        finally:
+            # Also on a cancelled unload: every stop and the close have been
+            # attempted, so runtime_data must not keep handing out the coordinator.
+            if hasattr(config_entry, "runtime_data"):
+                del config_entry.runtime_data
+            clear_persisted_connection_failing(hass, config_entry.entry_id)
 
     return unload_ok
 

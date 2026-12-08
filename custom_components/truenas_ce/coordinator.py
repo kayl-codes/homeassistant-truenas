@@ -120,12 +120,15 @@ _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
 # retried after a failed listing or a capped run, and how many snapshots one run
 # deletes (see TrueNASCoordinator.cleanup_upgrade_snapshots). The time budget
 # (seconds) starts before the listing and stops a run from starting further
-# deletions when TrueNAS answers slowly (checked between deletions), so a poll
-# is not held up for long; the rest follows with the hourly retry.
+# deletions when TrueNAS answers slowly (checked between deletions), which keeps
+# a run short; the rest follows with the hourly retry.
 _SNAPSHOT_CLEANUP_INTERVAL = timedelta(hours=24)
 _SNAPSHOT_CLEANUP_RETRY = timedelta(hours=1)
 _SNAPSHOT_DELETE_LIMIT = 20
 _SNAPSHOT_DELETE_BUDGET = 30.0
+# How long an unload waits for a running clean-up to follow its cancellation
+# (seconds); a call stuck in the client must not hold up the unload.
+_SNAPSHOT_CLEANUP_STOP_TIMEOUT = 10.0
 
 
 def _snapshot_creation_epoch(snapshot: Mapping[str, Any]) -> int | None:
@@ -871,6 +874,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Snapshots whose deletion failed during the current hourly backlog
         # streak; skipped until the next full run so they cannot block it.
         self._snapshot_delete_failed: set[str] = set()
+        # The clean-up runs beside the poll, one run at a time; stopped on unload.
+        self._snapshot_cleanup_task: asyncio.Task[bool] | None = None
+        self._snapshot_cleanup_stopped = False
 
         # (major, minor) TrueNAS version from system.info; None while unknown
         # (never parsed successfully). See _parse_version/_version_at_least.
@@ -1524,11 +1530,11 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if await self._run_job(self.get_updatecheck):
                 self.last_updatecheck_update = now
 
-        if self.api.connected():
-            await self._run_job(self.cleanup_upgrade_snapshots)
-
         if not self.api.connected():
             raise UpdateFailed("TrueNAS disconnected")
+
+        # Before the statistics check: an error there must not starve the clean-up.
+        self._start_snapshot_cleanup()
 
         # Re-check orphaned recorder statistics each poll so the diagnostic
         # button and Repairs issue track the current state automatically.
@@ -2020,6 +2026,50 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now - _SNAPSHOT_CLEANUP_INTERVAL + _SNAPSHOT_CLEANUP_RETRY
         )
 
+    def _snapshot_cleanup_due(self, days: int, now: datetime) -> bool:
+        """Whether a clean-up run is due; with the option off, drop its run state."""
+        if days <= 0:
+            self._snapshot_cleanup_failing = False
+            self._snapshot_delete_failed.clear()
+            return False
+        return now - self.last_snapshot_cleanup >= _SNAPSHOT_CLEANUP_INTERVAL
+
+    def _start_snapshot_cleanup(self) -> None:
+        """Run the clean-up as a background task, unless one is still running.
+
+        Never awaited by the poll: a slow listing or deletion on TrueNAS must
+        not delay the entities' refresh (or, at setup, the first one). No task
+        is created while the option is off or the next run is not due yet.
+        """
+        task = self._snapshot_cleanup_task
+        if self._snapshot_cleanup_stopped or (task is not None and not task.done()):
+            return
+        if not self._snapshot_cleanup_due(
+            self._snapshot_retention_days(), datetime.now(UTC)
+        ):
+            return
+        self._snapshot_cleanup_task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._run_job(self.cleanup_upgrade_snapshots),
+            f"{DOMAIN}_snapshot_cleanup_{self.config_entry.entry_id}",
+        )
+
+    async def stop_snapshot_cleanup(self) -> None:
+        """Cancel a running clean-up and start no further one (unload)."""
+        self._snapshot_cleanup_stopped = True
+        task = self._snapshot_cleanup_task
+        if task is None or task.done():
+            return
+        task.cancel()
+        # wait() rather than await: the task's own cancellation is expected and
+        # must not surface here, while a cancelled unload still does.
+        _, pending = await asyncio.wait((task,), timeout=_SNAPSHOT_CLEANUP_STOP_TIMEOUT)
+        if pending:
+            _LOGGER.warning(
+                "TrueNAS %s: the app upgrade snapshot clean-up did not stop in time",
+                self.host,
+            )
+
     async def cleanup_upgrade_snapshots(self) -> None:
         """Delete app-upgrade snapshots older than the configured retention.
 
@@ -2038,11 +2088,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         days = self._snapshot_retention_days()
         now = datetime.now(UTC)
-        if days <= 0:
-            self._snapshot_cleanup_failing = False
-            self._snapshot_delete_failed.clear()
-            return
-        if now - self.last_snapshot_cleanup < _SNAPSHOT_CLEANUP_INTERVAL:
+        if not self._snapshot_cleanup_due(days, now):
             return
         # Due again in an hour unless the run below completes: a failed
         # listing, a cancellation or an unexpected error then leaves the
@@ -2107,8 +2153,12 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         retention (the run's cutoff is then out of date), or the connection may
         be gone (every further call would only try to reconnect). The first
         deletion of a run ignores the budget, so a slow listing cannot starve
-        the clean-up into an hourly run that never deletes anything.
+        the clean-up into an hourly run that never deletes anything. A stop
+        (unload) wins over everything: a call that swallowed the cancellation
+        and returned must not let the run go on deleting.
         """
+        if self._snapshot_cleanup_stopped:
+            return "unloading"
         if not first and time.monotonic() >= deadline:
             return "time budget used up"
         if self._snapshot_retention_days() != days:
@@ -2161,6 +2211,16 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Delete one snapshot, log the outcome and return whether it is gone."""
         try:
             result = await self.api.query("pool.snapshot.delete", [name])
+        except asyncio.CancelledError:
+            # The request may already be on its way: every deletion is logged.
+            # The next run lists the snapshots again, so the outcome self-heals.
+            _LOGGER.info(
+                "TrueNAS %s: deleting app upgrade snapshot %s was interrupted, "
+                "it may or may not be gone",
+                self.host,
+                name,
+            )
+            raise
         except Exception:
             _LOGGER.warning(
                 "TrueNAS %s failed deleting app upgrade snapshot %s",
