@@ -29,6 +29,11 @@ Use this file as a review checklist. Flag a violation only when the diff actuall
 - [ ] **No unbounded blocking call runs on Home Assistant's shared executor.**
   A thread that blocks in a call nobody can cancel (e.g. `socket.gethostbyname` against a DNS server that never answers) stays busy after an `asyncio.timeout` gives up, so repeated attempts tie up threads that unrelated jobs need (#196). Bound the wait **and** run such calls on an own small pool that cannot pile up stalled work, like `_HOST_GUESS_EXECUTOR` + `_HostGuessState` in `config_flow.py` (one guess at a time, no new batch while an earlier one still occupies the pool). The call itself must still end on its own (the OS resolver gives up after its own timeouts): an own pool only isolates the shared executor, and Python joins `ThreadPoolExecutor` workers at interpreter exit, so a call that can hang forever would also stall Home Assistant's shutdown; such a call needs a real deadline of its own (e.g. a socket timeout) or a separate process. Short, bounded file or recorder work may keep using `hass.async_add_executor_job`.
 
+## Cancellation and teardown
+
+- [ ] **A re-raised `CancelledError` does not skip the caller's clean-up.**
+  When a teardown helper re-raises a cancellation (or an `await` lets one through), check every caller that lets it propagate: the statements after that line are skipped. The clean-up has to sit where the cancellation passes through, for example a `finally` block, a context manager's `__exit__` / `__aexit__`, or a handler that catches it (`except asyncio.CancelledError`, `except BaseException`; `except Exception` does not). In #257 a cancelled unload skipped `del config_entry.runtime_data` and the removal of the persisted connection-failing marker, so a stopped coordinator stayed reachable (see `async_unload_entry` in `__init__.py`). Test the cancelled path and assert that the caller's clean-up still ran.
+
 ## Tests
 
 - [ ] **Thread tests synchronise on events, never on wall-clock time.**
