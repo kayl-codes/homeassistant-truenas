@@ -14,6 +14,8 @@ from custom_components.truenas_ce.update import (
     _JOB_OUTCOME_UNKNOWN,
     TrueNASAppUpdate,
     TrueNASUpdate,
+    _app_release_notes,
+    _http_url,
     summarize_job_error,
 )
 from custom_components.truenas_ce.update_types import TrueNASUpdateEntityDescription
@@ -1100,3 +1102,186 @@ async def test_late_watch_gives_up_after_timeout(
             "only logged and the app is not restarted",
         )
     ]
+
+
+# ---------------------------
+#   release url and release notes (#258)
+# ---------------------------
+def test_app_update_supports_release_notes_feature() -> None:
+    from homeassistant.components.update import UpdateEntityFeature
+
+    update = _make_app_update({})
+    assert update.supported_features & UpdateEntityFeature.RELEASE_NOTES
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://github.com/x/y/releases", "https://github.com/x/y/releases"),
+        (" http://example.org/log ", "http://example.org/log"),
+        ("unknown", None),
+        ("", None),
+        (None, None),
+        (42, None),
+        ("javascript:alert(1)", None),
+        ("ftp://example.org/log", None),
+        ("https://", None),
+        ("http://[::1", None),
+        ("HTTPS://example.org/log", "HTTPS://example.org/log"),
+        ("//example.org/log", None),
+        ("example.org/log", None),
+    ],
+)
+def test_http_url_accepts_only_web_links(value: object, expected: str | None) -> None:
+    assert _http_url(value) == expected
+
+
+def test_app_update_release_url_uses_catalog_changelog_link() -> None:
+    update = _make_app_update({"changelog_url": "https://github.com/x/y/releases"})
+    assert update.release_url == "https://github.com/x/y/releases"
+
+
+@pytest.mark.parametrize("value", ["unknown", None, "javascript:alert(1)"])
+def test_app_update_release_url_none_without_web_link(value: object) -> None:
+    update = _make_app_update({"changelog_url": value})
+    assert update.release_url is None
+
+
+def test_app_release_notes_show_versions_and_changelog() -> None:
+    summary = {
+        "upgrade_human_version": "10.6.109_2.1.26",
+        "latest_human_version": "10.6.110_2.1.27",
+        "changelog": "  ## Fixes\n- a bug  ",
+    }
+    assert _app_release_notes("10.6.109_2.1.24", summary) == (
+        "`10.6.109_2.1.24` → `10.6.109_2.1.26`\n\n## Fixes\n- a bug"
+    )
+
+
+def test_app_release_notes_fall_back_to_latest_human_version() -> None:
+    summary = {"latest_human_version": "2.0_1.1", "changelog": None}
+    assert _app_release_notes("1.0_1.0", summary) == "`1.0_1.0` → `2.0_1.1`"
+
+
+def test_app_release_notes_changelog_only_without_installed_version() -> None:
+    summary = {"upgrade_human_version": "2.0_1.1", "changelog": "notes"}
+    assert _app_release_notes("unknown", summary) == "notes"
+    assert _app_release_notes(None, summary) == "notes"
+
+
+@pytest.mark.parametrize(
+    ("installed", "summary", "expected"),
+    [
+        # Blank upgrade version falls back to the latest one.
+        (
+            "1.0",
+            {"upgrade_human_version": " ", "latest_human_version": "2.0"},
+            "`1.0` → `2.0`",
+        ),
+        # A target that is not a string is ignored, not rendered.
+        ("1.0", {"upgrade_human_version": 5}, None),
+        (
+            "1.0",
+            {"upgrade_human_version": 5, "latest_human_version": "2.0"},
+            "`1.0` → `2.0`",
+        ),
+        # No installed version: only the changelog is left.
+        ("", {"upgrade_human_version": "2.0"}, None),
+        ("unknown", {"changelog": "notes"}, "notes"),
+        # Blank changelog leaves just the version line.
+        (
+            "1.0",
+            {"upgrade_human_version": "2.0", "changelog": "  "},
+            "`1.0` → `2.0`",
+        ),
+    ],
+)
+def test_app_release_notes_edge_cases(
+    installed: object, summary: dict[str, object], expected: str | None
+) -> None:
+    assert _app_release_notes(installed, summary) == expected
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [None, [], "x", {}, {"changelog": "  "}, {"changelog": 5}],
+)
+def test_app_release_notes_none_without_usable_data(summary: object) -> None:
+    assert _app_release_notes("unknown", summary) is None
+
+
+async def test_app_update_async_release_notes_queries_summary_on_demand() -> None:
+    update = _make_app_update(
+        {"id": "unifi", "update_available": True, "human_version": "1.0_1.0"}
+    )
+    update.coordinator.api.query = AsyncMock(
+        return_value={"upgrade_human_version": "1.0_1.1", "changelog": "notes"}
+    )
+    notes = await update.async_release_notes()
+    update.coordinator.api.query.assert_awaited_once_with(
+        "app.upgrade_summary", ["unifi"]
+    )
+    assert notes == "`1.0_1.0` → `1.0_1.1`\n\nnotes"
+
+
+async def test_app_update_async_release_notes_skipped_without_pending_update() -> None:
+    update = _make_app_update({"id": "unifi", "update_available": False})
+    update.coordinator.api.query = AsyncMock()
+    assert await update.async_release_notes() is None
+    update.coordinator.api.query.assert_not_awaited()
+
+
+async def test_app_update_async_release_notes_none_when_summary_unavailable(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    update = _make_app_update({"id": "custom", "update_available": True})
+    update.coordinator.api.query = AsyncMock(return_value=None)
+    update.coordinator.api.error = "no upgrade available"
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        assert await update.async_release_notes() is None
+    records = [
+        r for r in caplog.records if r.name.startswith("custom_components.truenas_ce")
+    ]
+    host = update.coordinator.host
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (
+            logging.DEBUG,
+            f"No upgrade summary for app custom on {host}: no upgrade available",
+        )
+    ]
+    assert not any(r.exc_info for r in records)
+
+
+async def test_app_update_async_release_notes_log_falls_back_to_no_data(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    update = _make_app_update({"id": "custom", "update_available": True})
+    update.coordinator.api.query = AsyncMock(return_value=None)
+    update.coordinator.api.error = ""
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        assert await update.async_release_notes() is None
+    assert [r.getMessage() for r in caplog.records] == [
+        f"No upgrade summary for app custom on {update.coordinator.host}: no data"
+    ]
+
+
+async def test_app_update_async_release_notes_none_for_non_dict_summary(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    update = _make_app_update({"id": "unifi", "update_available": True})
+    update.coordinator.api.query = AsyncMock(return_value=[])
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        assert await update.async_release_notes() is None
+    assert "No upgrade summary" not in caplog.text
+
+
+async def test_app_update_async_release_notes_fetches_again_on_every_call() -> None:
+    update = _make_app_update(
+        {"id": "unifi", "update_available": True, "human_version": "1.0_1.0"}
+    )
+    update.coordinator.api.query = AsyncMock(
+        side_effect=[{"changelog": "first"}, {"changelog": "second"}]
+    )
+    assert await update.async_release_notes() == "first"
+    assert await update.async_release_notes() == "second"
+    assert update.coordinator.api.query.await_count == 2

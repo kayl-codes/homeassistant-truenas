@@ -15,6 +15,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 ## [Unreleased]
 
 ### Added
+- **Release notes for app updates.** The app **Update** entities now show the installed and the
+  new human version (application plus catalog version, e.g. `10.6.109_2.1.24` →
+  `10.6.109_2.1.26`) and the changelog text from TrueNAS when the update dialog is opened, plus a
+  link to the application's changelog where the catalog provides one. The versions shown as
+  installed/latest and the update behaviour are unchanged. Needs `aiotruenas` 1.11.0. (#258)
 - **Optional host-path snapshots before app upgrades.** App **Update** entities now support
   Home Assistant's **Backup** option. When selected, the integration asks TrueNAS to snapshot
   the app's host-path datasets before upgrading; this is not a full backup of app config,
