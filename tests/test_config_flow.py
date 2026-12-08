@@ -1477,6 +1477,11 @@ async def test_guess_ip_logs_and_skips_an_unexpected_lookup_error(
         config_flow.socket, "gethostbyname", side_effect=fake_gethostbyname
     ):
         assert await config_flow._async_guess_ip() == "10.0.0.9"
+        # Lower-priority lookups may still be running or cancelled in the queue:
+        # let the pool settle them while the fake resolver is still in place.
+        lookups = config_flow._host_guess.lookups
+        _, still_running = await asyncio.to_thread(wait, lookups, timeout=5)
+    assert not still_running
     # Visible in the debug log, and it never reaches a future as an exception.
     records = [
         r
@@ -1486,7 +1491,7 @@ async def test_guess_ip_logs_and_skips_an_unexpected_lookup_error(
     assert len(records) == 1
     assert records[0].levelno == logging.DEBUG
     assert records[0].exc_info is not None
-    assert all(lookup.exception() is None for lookup in config_flow._host_guess.lookups)
+    assert all(lookup.cancelled() or lookup.exception() is None for lookup in lookups)
 
 
 async def test_guess_ip_cancels_queued_lookups_when_the_flow_is_cancelled() -> None:
