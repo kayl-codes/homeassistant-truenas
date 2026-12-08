@@ -1130,6 +1130,17 @@ def test_app_update_supports_release_notes_feature() -> None:
         ("HTTPS://example.org/log", "HTTPS://example.org/log"),
         ("//example.org/log", None),
         ("example.org/log", None),
+        # A netloc without a usable host or with a broken port is no link.
+        ("http://:80/log", None),
+        ("https://user@/log", None),
+        ("http://example.org:abc/log", None),
+        ("http://example.org:99999/log", None),
+        ("http://example.org:8080/log", "http://example.org:8080/log"),
+        ("http://example.org:65535/log", "http://example.org:65535/log"),
+        ("http://example.org:65536/log", None),
+        ("http://[::1]:8080/log", "http://[::1]:8080/log"),
+        ("http://[::1]:abc/log", None),
+        ("http://user:pw@example.org/log", "http://user:pw@example.org/log"),
     ],
 )
 def test_http_url_accepts_only_web_links(value: object, expected: str | None) -> None:
@@ -1208,6 +1219,38 @@ def test_app_release_notes_edge_cases(
 )
 def test_app_release_notes_none_without_usable_data(summary: object) -> None:
     assert _app_release_notes("unknown", summary) is None
+
+
+@pytest.mark.parametrize("changelog", [5, ["a"], {"x": 1}])
+def test_app_release_notes_log_non_string_changelog(
+    changelog: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    summary = {"upgrade_human_version": "2.0", "changelog": changelog}
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        assert _app_release_notes("1.0", summary) == "`1.0` → `2.0`"
+    assert [
+        (r.levelno, r.getMessage())
+        for r in caplog.records
+        if r.name == "custom_components.truenas_ce.update"
+    ] == [
+        (
+            logging.DEBUG,
+            "Ignoring app upgrade changelog of unexpected type "
+            f"{type(changelog).__name__}",
+        )
+    ]
+
+
+@pytest.mark.parametrize("changelog", [None, "", "  ", "text"])
+def test_app_release_notes_no_log_for_missing_or_string_changelog(
+    changelog: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    summary = {"upgrade_human_version": "2.0", "changelog": changelog}
+    with caplog.at_level(logging.DEBUG, logger="custom_components.truenas_ce.update"):
+        _app_release_notes("1.0", summary)
+    assert not [
+        r for r in caplog.records if r.name == "custom_components.truenas_ce.update"
+    ]
 
 
 async def test_app_update_async_release_notes_queries_summary_on_demand() -> None:

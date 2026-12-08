@@ -92,9 +92,12 @@ def _http_url(value: Any) -> str | None:
     text = value.strip()
     try:
         parts = urlsplit(text)
+        # ``port`` raises for a non-numeric or out-of-range port.
+        _ = parts.port
     except ValueError:  # e.g. an unterminated IPv6 literal such as "http://[::1"
         return None
-    return text if parts.scheme in ("http", "https") and parts.netloc else None
+    is_web = parts.scheme in ("http", "https") and bool(parts.hostname)
+    return text if is_web else None
 
 
 def _app_release_notes(installed: Any, summary: Any) -> str | None:
@@ -117,6 +120,11 @@ def _app_release_notes(installed: Any, summary: Any) -> str | None:
         None,
     )
     changelog = summary.get("changelog")
+    if changelog is not None and not isinstance(changelog, str):
+        _LOGGER.debug(
+            "Ignoring app upgrade changelog of unexpected type %s",
+            type(changelog).__name__,
+        )
     parts: list[str] = []
     if installed and installed != "unknown" and target:
         parts.append(f"`{installed}` → `{target}`")
