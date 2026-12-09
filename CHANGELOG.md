@@ -15,6 +15,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 ## [Unreleased]
 
 ### Added
+- **Release notes for app updates.** The app **Update** entities now show the installed and the
+  new human version (application plus catalog version, e.g. `10.6.109_2.1.24` →
+  `10.6.109_2.1.26`) and the changelog text from TrueNAS when the update dialog is opened, plus a
+  link to the application's changelog where the catalog provides one. The versions shown as
+  installed/latest and the update behaviour are unchanged. Needs `aiotruenas` 1.11.0. (#258)
 - **Optional host-path snapshots before app upgrades.** App **Update** entities now support
   Home Assistant's **Backup** option. When selected, the integration asks TrueNAS to snapshot
   the app's host-path datasets before upgrading; this is not a full backup of app config,
@@ -26,8 +31,10 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   every 24 hours while Home Assistant is running (and again after a restart or reload), only
   touches names that start with `ix-app-upgrade-` after the `@`, skips snapshots with a hold or
   an unknown age, deletes at most 20 per run and logs every deletion. If the snapshots cannot
-  be listed or deleted, a warning is logged. Checked against TrueNAS 25.10 with a throwaway
-  snapshot; not yet verified over a full retention period. (#255)
+  be listed or deleted, a warning is logged. The clean-up runs in the background, so the
+  entity updates do not wait for it. It shares their connection, though: if one of its calls
+  times out, an update running at that moment can fail once. Checked against TrueNAS 25.10
+  with a throwaway snapshot; not yet verified over a full retention period. (#255)
 - **Username field and a login that TrueNAS keeps supporting.** TrueNAS deprecates
   `auth.login_with_api_key` and plans to remove it in 27 or 28. Its replacement,
   `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and
@@ -57,7 +64,7 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 - On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
   TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
   Assistant versions keep the previous behaviour. (#244)
-- **aiotruenas 1.10.0 or later is required.** According to its release notes, the library also
+- **aiotruenas 1.11.0 or later is required.** According to its release notes, 1.10.0 also
   keeps the API key out of the websockets DEBUG log and no longer raises on TrueNAS 25.04, where
   the directory-service method does not exist. (#247)
 

@@ -8,6 +8,8 @@ entries are stood in with ``MagicMock``/``SimpleNamespace``.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import importlib
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -17,6 +19,7 @@ import pytest
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import CONF_NAME, UnitOfInformation
 from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
     ServiceValidationError,
@@ -1695,11 +1698,112 @@ async def test_async_setup_entry_closes_api_on_first_refresh_failure() -> None:
     coordinator.async_config_entry_first_refresh = AsyncMock(
         side_effect=ConfigEntryNotReady("unreachable")
     )
+    order: list[str] = []
+    coordinator.stop_snapshot_cleanup = AsyncMock(
+        side_effect=lambda: order.append("stop_cleanup")
+    )
+    coordinator.api = SimpleNamespace(
+        close=AsyncMock(side_effect=lambda: order.append("close"))
+    )
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await async_setup_entry(hass, entry)
+
+    coordinator.api.close.assert_awaited_once()
+    # The clean-up task must be gone before the connection it uses is closed.
+    assert order == ["stop_cleanup", "close"]
+    assert not hasattr(entry, "runtime_data")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ConfigEntryAuthFailed("bad key"), id="rejected-key"),
+        pytest.param(asyncio.CancelledError(), id="cancelled-setup"),
+    ],
+)
+async def test_async_setup_entry_tears_down_on_any_first_refresh_exit(
+    error: BaseException,
+) -> None:
+    """Not only ConfigEntryNotReady: a rejected key or a cancelled setup also
+    ends the first refresh, and must stop the clean-up and close the API.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(side_effect=error)
+    order: list[str] = []
+    coordinator.stop_snapshot_cleanup = AsyncMock(
+        side_effect=lambda: order.append("stop_cleanup")
+    )
+    coordinator.api = SimpleNamespace(
+        close=AsyncMock(side_effect=lambda: order.append("close"))
+    )
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(type(error)),
+    ):
+        await async_setup_entry(hass, entry)
+
+    assert order == ["stop_cleanup", "close"]
+    assert not hasattr(entry, "runtime_data")
+
+
+async def test_async_setup_entry_closes_api_even_if_stopping_cleanup_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing clean-up stop must neither skip close() nor mask the retry.
+
+    The failure is logged as a stop error, not as a close error.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+    coordinator.stop_snapshot_cleanup = AsyncMock(side_effect=RuntimeError("boom"))
     coordinator.api = SimpleNamespace(close=AsyncMock())
 
     with (
         patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
         pytest.raises(ConfigEntryNotReady),
+    ):
+        await async_setup_entry(hass, entry)
+
+    coordinator.api.close.assert_awaited_once()
+    assert "Error stopping the snapshot clean-up" in caplog.text
+    assert "Error closing TrueNAS connection" not in caplog.text
+    assert not hasattr(entry, "runtime_data")
+
+
+async def test_async_setup_entry_cancelled_stop_is_not_replaced_by_close_error() -> (
+    None
+):
+    """A cancellation while stopping the clean-up still closes the API.
+
+    Even when close() then raises, the CancelledError must reach Home Assistant
+    instead of being swallowed into a ConfigEntryNotReady retry.
+    """
+    hass = MagicMock()
+    entry = _config_entry(entry_id="e1")
+
+    coordinator = MagicMock()
+    coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+    coordinator.stop_snapshot_cleanup = AsyncMock(side_effect=asyncio.CancelledError)
+    coordinator.api = SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("x")))
+
+    with (
+        patch.object(init_module, "TrueNASCoordinator", return_value=coordinator),
+        pytest.raises(asyncio.CancelledError),
     ):
         await async_setup_entry(hass, entry)
 
@@ -1720,6 +1824,7 @@ async def test_async_setup_entry_first_refresh_failure_survives_close_error() ->
     coordinator.async_config_entry_first_refresh = AsyncMock(
         side_effect=ConfigEntryNotReady("unreachable")
     )
+    coordinator.stop_snapshot_cleanup = AsyncMock()
     coordinator.api = SimpleNamespace(
         close=AsyncMock(side_effect=RuntimeError("teardown boom"))
     )
@@ -1801,7 +1906,9 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
     entry = _config_entry(entry_id="e1")
 
+    calls: list[str] = []
     coordinator = SimpleNamespace(
+        stop_snapshot_cleanup=AsyncMock(side_effect=lambda: calls.append("cleanup")),
         stop_app_stats=AsyncMock(),
         stop_alerts=AsyncMock(),
         stop_service_push=AsyncMock(),
@@ -1812,7 +1919,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
         stop_vm_push=AsyncMock(),
         stop_container_push=AsyncMock(),
         stop_app_push=AsyncMock(),
-        api=SimpleNamespace(close=AsyncMock()),
+        api=SimpleNamespace(close=AsyncMock(side_effect=lambda: calls.append("close"))),
     )
     entry.runtime_data = coordinator
 
@@ -1820,6 +1927,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
         result = await async_unload_entry(hass, entry)
 
     assert result is True
+    assert calls == ["cleanup", "close"]  # no deletion on a closing connection
     coordinator.stop_app_stats.assert_awaited_once()
     coordinator.stop_alerts.assert_awaited_once()
     coordinator.stop_service_push.assert_awaited_once()
@@ -1832,6 +1940,119 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
     coordinator.stop_app_push.assert_awaited_once()
     coordinator.api.close.assert_awaited_once()
     assert not hasattr(entry, "runtime_data")
+
+
+_UNLOAD_STOPS = (
+    "stop_snapshot_cleanup",
+    "stop_app_stats",
+    "stop_alerts",
+    "stop_service_push",
+    "stop_pool_push",
+    "stop_cloudsync_push",
+    "stop_replication_push",
+    "stop_rsync_push",
+    "stop_vm_push",
+    "stop_container_push",
+    "stop_app_push",
+)
+
+
+def _stoppable_coordinator(**failing: Any) -> SimpleNamespace:
+    """A coordinator whose stops and ``api.close`` are mocks (``failing``: effects)."""
+    coordinator = SimpleNamespace(
+        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None)))
+    )
+    for name in _UNLOAD_STOPS:
+        stop = AsyncMock(side_effect=failing.pop(name, None))
+        stop.__name__ = name  # bound methods have one; the log line names the step
+        setattr(coordinator, name, stop)
+    return coordinator
+
+
+async def _unload_with(coordinator: SimpleNamespace) -> bool:
+    hass = MagicMock()
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    entry = _config_entry(entry_id="e1")
+    entry.runtime_data = coordinator
+    with patch.object(init_module, "get_truenas_coordinator", return_value=coordinator):
+        return await async_unload_entry(hass, entry)
+
+
+def _assert_every_unload_step_ran(coordinator: SimpleNamespace) -> None:
+    for name in _UNLOAD_STOPS:
+        getattr(coordinator, name).assert_awaited_once()
+    coordinator.api.close.assert_awaited_once()
+
+
+async def test_async_unload_entry_stops_in_order_and_closes_last() -> None:
+    """The close comes last: unsubscribes still go out over a live connection."""
+    calls: list[str] = []
+    coordinator = _stoppable_coordinator()
+    for name in _UNLOAD_STOPS:
+        getattr(coordinator, name).side_effect = functools.partial(calls.append, name)
+    coordinator.api.close.side_effect = functools.partial(calls.append, "close")
+
+    assert await _unload_with(coordinator) is True
+
+    assert calls == [*_UNLOAD_STOPS, "close"]
+
+
+@pytest.mark.parametrize("step", [*_UNLOAD_STOPS, "close"])
+async def test_async_unload_entry_finishes_the_teardown_when_cancelled(
+    step: str,
+) -> None:
+    """A cancel at any step must not skip the other stops or the close."""
+    coordinator = _stoppable_coordinator(**{step: asyncio.CancelledError})
+
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+
+    _assert_every_unload_step_ran(coordinator)
+
+
+async def test_async_unload_entry_finishes_the_teardown_after_a_failing_stop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = _stoppable_coordinator(stop_alerts=RuntimeError("boom"))
+
+    assert await _unload_with(coordinator) is True
+
+    _assert_every_unload_step_ran(coordinator)
+    assert "stop_alerts" in caplog.text
+
+
+async def test_async_unload_entry_logs_a_failing_close_and_cancel_still_wins(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = _stoppable_coordinator(
+        stop_snapshot_cleanup=asyncio.CancelledError, close=OSError("gone")
+    )
+
+    # The close error must not replace the cancellation.
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+
+    _assert_every_unload_step_ran(coordinator)
+    assert "gone" in caplog.text
+
+
+async def test_async_unload_entry_drops_the_entry_state_when_cancelled() -> None:
+    """After a cancelled teardown runtime_data and the marker are dropped too."""
+    coordinator = _stoppable_coordinator(stop_snapshot_cleanup=asyncio.CancelledError)
+    hass = MagicMock()
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    entry = _config_entry(entry_id="e1")
+    entry.runtime_data = coordinator
+
+    with (
+        patch.object(init_module, "get_truenas_coordinator", return_value=coordinator),
+        patch.object(init_module, "clear_persisted_connection_failing") as clear,
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await async_unload_entry(hass, entry)
+
+    assert not hasattr(entry, "runtime_data")
+    clear.assert_called_once_with(hass, "e1")
 
 
 async def test_async_unload_entry_clears_persisted_connection_failing() -> None:

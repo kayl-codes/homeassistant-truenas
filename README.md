@@ -181,6 +181,13 @@ integration keeps them too: delete them under *Datasets → Snapshots* (filter `
 once you no longer need the rollback point, or set **Delete app upgrade snapshots after
 (days)** under [Options](#options) to have the integration delete the older ones for you.
 
+The dialog also shows the app's **release notes**: the installed and the new *human version*
+(the application version plus the TrueNAS catalog version, e.g. `10.6.109_2.1.24` →
+`10.6.109_2.1.26`) and, when TrueNAS provides one, the changelog text. The notes are fetched
+from TrueNAS (`app.upgrade_summary`) only when the dialog is opened. A link to the
+application's changelog is shown as well if the app's catalog entry has one. Custom apps
+with only an image update have no notes.
+
 If an update fails, TrueNAS can leave the app stopped. The integration then starts the app
 again and shows a persistent notification with the TrueNAS reason. A later successful update
 dismisses it. Updates that are still running when Home Assistant restarts are picked up again;
