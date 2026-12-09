@@ -129,8 +129,12 @@ def _http_url(value: Any) -> str | None:
     except ValueError:  # e.g. an unterminated IPv6 literal such as "http://[::1"
         return None
     host = parts.hostname
+    # Credentials in the link ("user:pass@") would be shown and sent as a link.
     is_web = (
-        parts.scheme in ("http", "https") and host is not None and _is_valid_host(host)
+        parts.scheme in ("http", "https")
+        and "@" not in parts.netloc
+        and host is not None
+        and _is_valid_host(host)
     )
     return text if is_web else None
 

@@ -1140,7 +1140,9 @@ def test_app_update_supports_release_notes_feature() -> None:
         ("http://example.org:65536/log", None),
         ("http://[::1]:8080/log", "http://[::1]:8080/log"),
         ("http://[::1]:abc/log", None),
-        ("http://user:pw@example.org/log", "http://user:pw@example.org/log"),
+        ("http://user:pw@example.org/log", None),
+        ("http://user@example.org/log", None),
+        ("http://@example.org/log", None),
         # The host must be an IP address or a syntactically valid DNS name.
         ("http://exa mple.org/log", None),
         ("http://a..b/log", None),
