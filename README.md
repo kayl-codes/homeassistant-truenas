@@ -430,7 +430,7 @@ target:
 **Home Assistant 2026.11 and newer:** HACS is built into Home Assistant as the **Marketplace**, and the separate HACS installer is no longer available. Open the Marketplace, search for **TrueNAS CE** and install it from there.
 <!-- ha-marketplace:exclude-end -->
 
-Then, on every Home Assistant version:
+After installing, on every Home Assistant version:
 
 1. Restart Home Assistant (full restart, not quick reload).
 2. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
