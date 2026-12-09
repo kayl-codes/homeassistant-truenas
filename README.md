@@ -175,6 +175,11 @@ The update dialog also supports Home Assistant's **Backup** option. Enabling it 
 datasets immediately before upgrading. This is not a full application backup: it does not
 include the app configuration, database, or ix-volume data unless those locations are
 configured as host paths. The option has no effect for apps without host-path volumes.
+The snapshots are named `<dataset>@ix-app-upgrade-<app>-<old version>`. As far as observed,
+TrueNAS does not remove them afterwards, and they grow as the data changes. By default the
+integration keeps them too: delete them under *Datasets → Snapshots* (filter `ix-app-upgrade`)
+once you no longer need the rollback point, or set **Delete app upgrade snapshots after
+(days)** under [Options](#options) to have the integration delete the older ones for you.
 
 The dialog also shows the app's **release notes**: the installed and the new *human version*
 (the application version plus the TrueNAS catalog version, e.g. `10.6.109_2.1.24` →
@@ -432,7 +437,7 @@ target:
 **Home Assistant 2026.11 and newer:** HACS is built into Home Assistant as the **Marketplace**, and the separate HACS installer is no longer available. Open the Marketplace, search for **TrueNAS CE** and install it from there.
 <!-- ha-marketplace:exclude-end -->
 
-Then, on every Home Assistant version:
+After installing, on every Home Assistant version:
 
 1. Restart Home Assistant (full restart, not quick reload).
 2. Navigate to **Settings → Devices & services → Add Integration** and search for **TrueNAS CE**.
@@ -477,7 +482,7 @@ NOTES:
 * "Name of the integration" - Friendly name for this router
 * "Host" - The TrueNAS hostname or IP address. Best is a bare host such as `192.168.100.100` (a non-standard port may be appended with a colon, e.g. `192.168.100.100:8888`). If you paste a full URL, any scheme (`https://`) and path are stripped automatically. A user name in front of the host (`user@nas`) or a space inside it is not accepted.
 * "API key" - TrueNAS API key for Home Assistant (see the required permissions note above)
-* "Username" - The TrueNAS user that owns the API key (listed next to the key under *Credentials → API Keys*). Optional: when left blank, the integration looks the user up from the key and stores it, so it logs in with TrueNAS's `auth.login_ex` method from then on. TrueNAS 27 is planned to drop the older `auth.login_with_api_key` login this lookup relies on, so enter the username if your TrueNAS no longer accepts the blank form. Existing entries pick the username up on their own at the next connection.
+* "Username" - The TrueNAS user that owns the API key (listed next to the key under *Credentials → API Keys*). Optional: when left blank, the integration looks the user up from the key and stores it, so it logs in with TrueNAS's `auth.login_ex` method from then on. TrueNAS 27 is planned to drop the older `auth.login_with_api_key` login this lookup relies on, so enter the username if your TrueNAS no longer accepts the blank form. Existing entries pick the username up on their own at the next connection. If the lookup fails, a notice under **Settings → Repairs** asks you to enter the name via *Reconfigure*; it disappears once the username is known.
 * "Data size unit" - Choose how storage sizes are displayed. You can select between **GB** (Gigabytes, base 1000) and **GiB** (Gibibytes, base 1024). This will automatically adjust all dataset, pool, and memory sensors.
 
 ### Remote access, reverse proxies & Cloudflare

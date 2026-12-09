@@ -40,11 +40,13 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   `auth.login_ex`, needs the user that owns the API key, so the setup, reconfigure and
   reauthentication forms get an optional **Username** field. Existing entries need no action:
   on their next login the integration looks the owner up, stores it and logs in with
-  `auth.login_ex`; if the lookup fails, a warning asks you to enter the name under
-  *Reconfigure*. Clearing the field looks it up again. A wrong name fails the login like a wrong
-  key, and the login error texts now name both. The username is redacted in diagnostics.
+  `auth.login_ex`; if the lookup fails, a log warning and a notice under **Repairs** ask you to
+  enter the name under *Reconfigure*. The notice disappears once the username is known, and when
+  the entry is removed. Clearing the field looks it up again. A wrong name fails the login like a
+  wrong key, and the login error texts now name both. The username is redacted in diagnostics.
   Checked against TrueNAS 25.10.8; not yet verified against a real TrueNAS without the old login
-  method, or with an Active Directory or LDAP user. (#242, #248)
+  method, or with an Active Directory or LDAP user. The Repairs notice is covered by automated
+  tests only. (#242, #248, #256)
 - **Resilvering sensors and scan time remaining.** Each pool gets five read-only diagnostic
   sensors for a resilver (**Resilvering started**, **Resilvering finished**, **Resilvering
   state**, **Resilvering progress** and **Resilvering time remaining**) and a **Scrub time
@@ -58,7 +60,7 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   contribution! (#245)
 
 ### Changed
-- The install and removal instructions in the README now cover the Home Assistant Marketplace (HACS is built into Home Assistant since 2026.11), and the HACS-only install steps are wrapped in the `ha-marketplace:exclude` markers that Home Assistant 2026.12 honours. Not yet verified against the 2026.12 Marketplace page.
+- The install and removal instructions in the README now cover the Home Assistant Marketplace (HACS is built into Home Assistant since 2026.11), and the HACS-only install steps are wrapped in the `ha-marketplace:exclude` markers that Home Assistant 2026.12 honours.
 - On Home Assistant 2026.11 or later, the *orphaned statistics* repair issue is tied to its
   TrueNAS config entry, so Home Assistant removes it together with the entry. Older Home
   Assistant versions keep the previous behaviour. (#244)
@@ -80,6 +82,18 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   to *Reconfigure* instead of an unexpected error. A bracketed IPv6 address with a port, such as
   `[fe80::1]:8443`, keeps working, a rejected candidate no longer aborts discovery, and the log
   line for a rejected host leaves out any `user:password@` part. (#247)
+- **Stale buttons of vanished objects are cleaned up.** After a pool was exported and
+  re-imported, TrueNAS gave its scrub a new task id. The buttons of the old task (for example
+  **Run scrub**) stayed in Home Assistant's entity registry, so the new buttons got entity ids
+  with a `_2` suffix. The orphaned-entity cleanup now includes the button platform: on the first
+  poll after the update, buttons whose object TrueNAS no longer reports are removed before the
+  new ones are created, so they get the plain entity id. Nothing is removed while TrueNAS reports
+  no objects of that kind at all or a query fails, and the diagnostic buttons are never touched.
+  Entity ids that already carry a `_2` suffix are not renamed; rename them by hand once the old
+  entries are gone. A button whose old entry is removed is registered again under the current
+  naming scheme, so its entity id can differ from the old one. Checked on a live Home Assistant
+  instance by giving a pool's scrub task a new id (deleted and recreated with the same settings);
+  not yet verified against a real pool export and import. (#252, #254)
 
 ## [2.13.2] — SMB Log, Unit Choice & Repair Fixes
 
