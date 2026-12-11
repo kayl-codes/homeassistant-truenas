@@ -14,6 +14,8 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+## [2.14.0] — App-Upgrade Backups, Username Login & Resilver Sensors
+
 ### Added
 - **Release notes for app updates.** The app **Update** entities now show the installed and the
   new human version (application plus catalog version, e.g. `10.6.109_2.1.24` →
