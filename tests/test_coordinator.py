@@ -3819,6 +3819,41 @@ async def test_async_detect_orphaned_statistics_filters_matching_ids() -> None:
     create_mock.assert_called_once()
 
 
+async def test_async_detect_orphaned_statistics_survives_a_failing_repairs_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A Repairs failure after detection is logged and never fails the poll."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"recorder"}
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.options = {}
+    slug = slugify(DEFAULT_DEVICE_NAME)
+    coord._device_slug = slug
+    stat_ids = [{"statistic_id": f"sensor.{slug}_cpu_usage", "source": "recorder"}]
+    ent_reg = MagicMock()
+    ent_reg.async_get.return_value = None
+    with (
+        patch.object(
+            coordinator_module,
+            "get_instance",
+            return_value=MagicMock(
+                async_add_executor_job=AsyncMock(return_value=stat_ids)
+            ),
+        ),
+        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
+        patch.object(
+            coordinator_module.ir, "async_create_issue", side_effect=RuntimeError("ir")
+        ) as create_mock,
+    ):
+        await coord.async_detect_orphaned_statistics()
+
+    create_mock.assert_called_once()
+    assert coord.orphaned_statistics == [f"sensor.{slug}_cpu_usage"]
+    assert "Could not update the statistics repair after the poll" in caplog.text
+
+
 async def test_async_detect_orphaned_statistics_ignores_other_entrys_device() -> None:
     """Regression (#61): with two TrueNAS config entries, detection used to
     match a fixed global slug, so each entry's coordinator flagged the *other*

@@ -1604,7 +1604,13 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 len(self.orphaned_statistics),
                 ", ".join(self.orphaned_statistics) or "none",
             )
-        self._update_statistics_issue()
+        try:
+            self._update_statistics_issue()
+        except Exception:  # noqa: BLE001 - a Repairs side effect must not fail a poll
+            _LOGGER.exception(
+                "Could not update the statistics repair after the poll (entry %s)",
+                self.config_entry.entry_id,
+            )
 
     async def async_count_orphans_with_data(self) -> int:
         """Return how many orphaned statistics still hold recorded data points.
@@ -1647,7 +1653,10 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif self.orphaned_statistics:
                 self._update_statistics_issue()
         except Exception:  # noqa: BLE001 - a Repairs side effect must not fail a poll
-            _LOGGER.exception("Could not sync the statistics repair before the poll")
+            _LOGGER.exception(
+                "Could not sync the statistics repair before the poll (entry %s)",
+                self.config_entry.entry_id,
+            )
 
     def withdraw_statistics_issue_if_spook(self) -> None:
         """Remove the Repairs issue while Spook is loaded (also used on unload)."""
