@@ -1641,9 +1641,14 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         alone, so nothing flickers at startup.
         """
         if SPOOK_DOMAIN in self.hass.config.components:
-            ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
+            self.withdraw_statistics_issue_if_spook()
         elif self.orphaned_statistics:
             self._update_statistics_issue()
+
+    def withdraw_statistics_issue_if_spook(self) -> None:
+        """Remove the Repairs issue while Spook is loaded (also used on unload)."""
+        if SPOOK_DOMAIN in self.hass.config.components:
+            ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
 
     def _update_statistics_issue(self) -> None:
         """Create or clear the Repairs issue based on the current orphan state.

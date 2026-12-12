@@ -864,6 +864,8 @@ async def async_unload_entry(
         try:
             if coordinator is not None:
                 await _async_stop_coordinator(coordinator)
+                # No poll runs after unload, so withdraw here, not in the poll.
+                coordinator.withdraw_statistics_issue_if_spook()
         finally:
             # Also on a cancelled unload: every stop and the close have been
             # attempted, so runtime_data must not keep handing out the coordinator.

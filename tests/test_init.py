@@ -1908,6 +1908,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
 
     calls: list[str] = []
     coordinator = SimpleNamespace(
+        withdraw_statistics_issue_if_spook=MagicMock(),
         stop_snapshot_cleanup=AsyncMock(side_effect=lambda: calls.append("cleanup")),
         stop_app_stats=AsyncMock(),
         stop_alerts=AsyncMock(),
@@ -1960,13 +1961,29 @@ _UNLOAD_STOPS = (
 def _stoppable_coordinator(**failing: Any) -> SimpleNamespace:
     """A coordinator whose stops and ``api.close`` are mocks (``failing``: effects)."""
     coordinator = SimpleNamespace(
-        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None)))
+        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None))),
+        withdraw_statistics_issue_if_spook=MagicMock(),
     )
     for name in _UNLOAD_STOPS:
         stop = AsyncMock(side_effect=failing.pop(name, None))
         stop.__name__ = name  # bound methods have one; the log line names the step
         setattr(coordinator, name, stop)
     return coordinator
+
+
+async def test_async_unload_entry_calls_statistics_issue_withdrawal() -> None:
+    coordinator = _stoppable_coordinator()
+    await _unload_with(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+
+
+async def test_async_unload_entry_stops_everything_if_withdrawal_fails() -> None:
+    """A failing withdrawal must not skip the stop steps that follow the stop."""
+    coordinator = _stoppable_coordinator()
+    coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
+    with pytest.raises(RuntimeError):
+        await _unload_with(coordinator)
+    _assert_every_unload_step_ran(coordinator)
 
 
 async def _unload_with(coordinator: SimpleNamespace) -> bool:
