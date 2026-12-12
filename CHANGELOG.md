@@ -14,6 +14,15 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Fixed
+- **Two Repairs entries for the same orphaned statistics with Spook.**
+  [Spook](https://github.com/frenck/spook) offers its own repair for recorder statistics without
+  an entity, TrueNAS ones included, so both showed up under **Repairs**. While the `spook`
+  integration is loaded, TrueNAS CE no longer raises its own issue and withdraws an existing one.
+  Once Home Assistant runs without Spook, the integration raises it again, unless you chose to
+  ignore it. Detection and the **Clean up orphaned statistics** button keep working. Covered by
+  automated tests; not yet verified on a real Home Assistant with orphaned statistics present. (#270)
+
 ## [2.14.0] — App-Upgrade Backups, Username Login & Resilver Sensors
 
 ### Added

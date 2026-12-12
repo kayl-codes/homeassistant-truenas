@@ -379,6 +379,16 @@ Monitor overall system health and active alerts directly from the device page. T
 
 ![Diagnostics](https://raw.githubusercontent.com/kayl-codes/homeassistant-truenas/master/docs/assets/images/ui/diagnostics.png)
 
+## Orphaned statistics
+After an entity ID rename, the Home Assistant recorder can keep long-term statistics under the old
+`sensor.…` ID. The integration looks for such leftovers of its own device (the `recorder`
+integration must be loaded) and raises a **Repairs** issue, where you can delete them or ignore the
+notice. The diagnostic button **Clean up orphaned statistics** deletes them on demand and is
+available only while such leftovers exist. Deleting cannot be undone.
+
+While [Spook](https://github.com/frenck/spook) is loaded, the integration does not raise this
+Repairs issue, because Spook offers its own repair for it. The button keeps working.
+
 ## Reboot and Shutdown
 Reboot or shut down a TrueNAS system.
 Power control is available through actions.
