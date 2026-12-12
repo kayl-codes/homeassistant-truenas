@@ -1983,6 +1983,7 @@ async def test_async_unload_entry_survives_a_failing_withdrawal() -> None:
     coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
     assert await _unload_with(coordinator) is True
     _assert_every_unload_step_ran(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
 
 
 async def test_async_unload_entry_withdraws_statistics_issue_when_cancelled() -> None:
@@ -1999,6 +2000,7 @@ async def test_async_unload_entry_keeps_cancellation_when_withdrawal_fails() -> 
     with pytest.raises(asyncio.CancelledError):
         await _unload_with(coordinator)
     _assert_every_unload_step_ran(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
 
 
 async def _unload_with(coordinator: SimpleNamespace) -> bool:
