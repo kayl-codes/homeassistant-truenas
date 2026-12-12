@@ -18,9 +18,12 @@ import asyncio
 import copy
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -3258,8 +3261,9 @@ async def test_async_update_data_survives_a_failing_statistics_sync(
     """A Repairs failure before the poll is logged and the poll still starts."""
     coord = _orphan_statistics_coordinator()
     coord.hass.config.components = components
-    coord._async_update_legacy_entry_issue = AsyncMock(side_effect=OSError("stop here"))
+    coord._async_update_legacy_entry_issue = AsyncMock()
     coord._clear_stale_migration_rollback_issue = MagicMock()
+    coord._async_ensure_connected = AsyncMock(side_effect=OSError("stop here"))
 
     with (
         patch.object(
@@ -3272,6 +3276,9 @@ async def test_async_update_data_survives_a_failing_statistics_sync(
     ):
         await coord._async_update_data()
 
+    # The poll carried on past the failed Repairs call, up to the connection step.
+    coord._async_update_legacy_entry_issue.assert_awaited_once()
+    coord._async_ensure_connected.assert_awaited_once()
     # The Repairs call itself failed (not an earlier step), on the branch under test.
     if "spook" in components:
         delete_mock.assert_called_once()
@@ -3781,6 +3788,40 @@ async def test_async_detect_orphaned_statistics_handles_listing_exception() -> N
     assert coord.orphaned_statistics == []
 
 
+def _detection_coordinator() -> tuple[TrueNASCoordinator, str]:
+    """Return a coordinator wired for orphan detection plus its device slug."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"recorder"}
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.options = {}
+    slug = slugify(DEFAULT_DEVICE_NAME)
+    coord._device_slug = slug
+    return coord, slug
+
+
+@contextmanager
+def _patched_detection(stat_ids: list[Any], **create_kwargs: Any) -> Iterator[Any]:
+    """Patch the recorder listing and the registries; yield the create-issue mock."""
+    ent_reg = MagicMock()
+    ent_reg.async_get.return_value = None
+    with (
+        patch.object(
+            coordinator_module,
+            "get_instance",
+            return_value=MagicMock(
+                async_add_executor_job=AsyncMock(return_value=stat_ids)
+            ),
+        ),
+        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
+        patch.object(
+            coordinator_module.ir, "async_create_issue", **create_kwargs
+        ) as create_mock,
+    ):
+        yield create_mock
+
+
 async def test_async_detect_orphaned_statistics_filters_matching_ids() -> None:
     """Matching ids are kept, everything else dropped — and the result is sorted."""
     coord = _bare_coordinator()
@@ -3823,30 +3864,9 @@ async def test_async_detect_orphaned_statistics_survives_a_failing_repairs_call(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A Repairs failure after detection is logged and never fails the poll."""
-    coord = _bare_coordinator()
-    coord.hass = MagicMock()
-    coord.hass.config.components = {"recorder"}
-    coord.config_entry = MagicMock()
-    coord.config_entry.entry_id = "entry1"
-    coord.config_entry.options = {}
-    slug = slugify(DEFAULT_DEVICE_NAME)
-    coord._device_slug = slug
+    coord, slug = _detection_coordinator()
     stat_ids = [{"statistic_id": f"sensor.{slug}_cpu_usage", "source": "recorder"}]
-    ent_reg = MagicMock()
-    ent_reg.async_get.return_value = None
-    with (
-        patch.object(
-            coordinator_module,
-            "get_instance",
-            return_value=MagicMock(
-                async_add_executor_job=AsyncMock(return_value=stat_ids)
-            ),
-        ),
-        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
-        patch.object(
-            coordinator_module.ir, "async_create_issue", side_effect=RuntimeError("ir")
-        ) as create_mock,
-    ):
+    with _patched_detection(stat_ids, side_effect=RuntimeError("ir")) as create_mock:
         await coord.async_detect_orphaned_statistics()
 
     create_mock.assert_called_once()
@@ -3902,27 +3922,10 @@ async def test_async_detect_orphaned_statistics_logs_ids_on_change(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The full id list is logged once per change, not on every poll."""
-    coord = _bare_coordinator()
-    coord.hass = MagicMock()
-    coord.hass.config.components = {"recorder"}
-    coord.config_entry = MagicMock()
-    coord.config_entry.entry_id = "entry1"
-    coord.config_entry.options = {}
-    slug = slugify(DEFAULT_DEVICE_NAME)
-    coord._device_slug = slug
+    coord, slug = _detection_coordinator()
     stat_ids = [{"statistic_id": f"sensor.{slug}_cpu_usage", "source": "recorder"}]
-    ent_reg = MagicMock()
-    ent_reg.async_get.return_value = None
     with (
-        patch.object(
-            coordinator_module,
-            "get_instance",
-            return_value=MagicMock(
-                async_add_executor_job=AsyncMock(return_value=stat_ids)
-            ),
-        ),
-        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
-        patch.object(coordinator_module.ir, "async_create_issue"),
+        _patched_detection(stat_ids),
         caplog.at_level("DEBUG", logger=coordinator_module.__name__),
     ):
         await coord.async_detect_orphaned_statistics()
