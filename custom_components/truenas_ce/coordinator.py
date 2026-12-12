@@ -1638,12 +1638,16 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Runs before the poll, so the Repairs state does not depend on the poll
         succeeding. An empty orphan list (before the first detection) is left
-        alone, so nothing flickers at startup.
+        alone, so nothing flickers at startup. A failing Repairs call is logged and
+        never fails the poll.
         """
-        if SPOOK_DOMAIN in self.hass.config.components:
-            self.withdraw_statistics_issue_if_spook()
-        elif self.orphaned_statistics:
-            self._update_statistics_issue()
+        try:
+            if SPOOK_DOMAIN in self.hass.config.components:
+                self.withdraw_statistics_issue_if_spook()
+            elif self.orphaned_statistics:
+                self._update_statistics_issue()
+        except Exception:  # noqa: BLE001 - a Repairs side effect must not fail a poll
+            _LOGGER.exception("Could not sync the statistics repair before the poll")
 
     def withdraw_statistics_issue_if_spook(self) -> None:
         """Remove the Repairs issue while Spook is loaded (also used on unload)."""

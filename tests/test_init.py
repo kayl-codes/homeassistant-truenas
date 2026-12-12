@@ -1977,13 +1977,16 @@ async def test_async_unload_entry_calls_statistics_issue_withdrawal() -> None:
     coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
 
 
-async def test_async_unload_entry_survives_a_failing_withdrawal() -> None:
+async def test_async_unload_entry_survives_a_failing_withdrawal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A failing withdrawal is logged, not raised, and skips no cleanup step."""
     coordinator = _stoppable_coordinator()
     coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
     assert await _unload_with(coordinator) is True
     _assert_every_unload_step_ran(coordinator)
     coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+    assert "Could not withdraw the statistics repair for entry e1" in caplog.text
 
 
 async def test_async_unload_entry_withdraws_statistics_issue_when_cancelled() -> None:
@@ -2128,11 +2131,14 @@ async def test_async_unload_entry_noop_when_platform_unload_fails() -> None:
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
     entry = _config_entry(entry_id="e1")
     entry.runtime_data = MagicMock()
+    coordinator = _stoppable_coordinator()
 
-    result = await async_unload_entry(hass, entry)
+    with patch.object(init_module, "get_truenas_coordinator", return_value=coordinator):
+        result = await async_unload_entry(hass, entry)
 
     assert result is False
     assert hasattr(entry, "runtime_data")
+    coordinator.withdraw_statistics_issue_if_spook.assert_not_called()
 
 
 async def test_async_unload_entry_handles_missing_coordinator() -> None:

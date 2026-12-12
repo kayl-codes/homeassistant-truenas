@@ -876,7 +876,10 @@ async def async_unload_entry(
                 try:
                     coordinator.withdraw_statistics_issue_if_spook()
                 except Exception:  # noqa: BLE001 - never replace an in-flight unload error
-                    _LOGGER.exception("Could not withdraw the statistics repair")
+                    _LOGGER.exception(
+                        "Could not withdraw the statistics repair for entry %s",
+                        config_entry.entry_id,
+                    )
 
     return unload_ok
 
