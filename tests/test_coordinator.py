@@ -3825,6 +3825,52 @@ def _orphan_statistics_coordinator() -> TrueNASCoordinator:
     return coord
 
 
+def test_statistics_issue_silent_while_spook_loaded() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder", "spook"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_statistics_issue_silent_while_spook_loaded_and_ignored() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder", "spook"}
+    coord.config_entry.options = {CONF_STATISTICS_CLEANUP_IGNORED: True}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_statistics_issue_raised_without_spook() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert create_mock.call_args.args[:3] == (
+        coord.hass,
+        DOMAIN,
+        coord._statistics_issue_id(),
+    )
+    delete_mock.assert_not_called()
+
+
 def _stub_with_config_entry_id(
     hass: object, domain: str, issue_id: str, *, config_entry_id: str | None = None
 ) -> None:

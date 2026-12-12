@@ -87,6 +87,7 @@ from .const import (
     MONITOR_GROUP_SNAPSHOTS,
     MONITOR_GROUP_UPS,
     MONITOR_GROUP_VMS,
+    SPOOK_DOMAIN,
 )
 from .event_push import SubscriptionCircuitBreaker, SubscriptionPushConsumer
 from .helper import async_legacy_code_installed, async_legacy_integration_resolvable
@@ -1630,9 +1631,20 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return len(self.orphaned_statistics)
 
     def _update_statistics_issue(self) -> None:
-        """Create or clear the Repairs issue based on the current orphan state."""
+        """Create or clear the Repairs issue based on the current orphan state.
+
+        Stays silent while Spook is loaded: it raises the same repair, and two
+        Repairs entries for one problem only confuse the user. The diagnostic
+        button and the detection keep working either way.
+        """
         ignored = self.config_entry.options.get(CONF_STATISTICS_CLEANUP_IGNORED, False)
-        if self.orphaned_statistics and not ignored:
+        spook_loaded = SPOOK_DOMAIN in self.hass.config.components
+        if spook_loaded and self.orphaned_statistics and not ignored:
+            _LOGGER.debug(
+                "Repairs issue for %d orphaned statistic(s) suppressed (spook loaded)",
+                len(self.orphaned_statistics),
+            )
+        if self.orphaned_statistics and not ignored and not spook_loaded:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,

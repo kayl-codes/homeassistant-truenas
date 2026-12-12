@@ -262,6 +262,9 @@ CONF_SYSTEM_ID = "system_id"
 CONF_STATISTICS_CLEANUP_IGNORED = "statistics_cleanup_ignored"
 ISSUE_STATISTICS_ORPHANED = "statistics_orphaned"
 BUTTON_STATISTICS_CLEANUP = "statistics_cleanup"
+# Spook (frenck/spook) offers the same orphaned-statistics repair. While it is
+# loaded, the integration's own Repairs issue stays silent so the user sees one.
+SPOOK_DOMAIN = "spook"
 
 # Diagnostic button that forces an immediate coordinator re-poll (same effect as
 # the system_refresh action), so the data can be refreshed on demand from the UI.
