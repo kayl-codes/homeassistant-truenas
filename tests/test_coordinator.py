@@ -18,9 +18,12 @@ import asyncio
 import copy
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -128,7 +131,7 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._connection_failing_reason = None
     coord._expected_disconnect_reason = None
     coord._expected_disconnect_deadline = None
-    coord.hass = SimpleNamespace(data={})
+    coord.hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     coord.config_entry = SimpleNamespace(
         entry_id="test-entry",
         data={
@@ -2012,7 +2015,7 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
         patch.object(coordinator_module, "TrueNASState"),
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        hass = SimpleNamespace(data={})
+        hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
         coord = TrueNASCoordinator(hass, entry)
 
     assert api_cls.call_args.kwargs["username"] == "admin"
@@ -2037,7 +2040,9 @@ def test_init_keeps_the_username_issue_without_a_stored_username(
         patch.object(coordinator_module, "TrueNASState"),
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        TrueNASCoordinator(SimpleNamespace(data={}), entry)
+        TrueNASCoordinator(
+            SimpleNamespace(data={}, config=SimpleNamespace(components=set())), entry
+        )
 
     delete_mock.assert_not_called()
 
@@ -2517,7 +2522,7 @@ def _config_entry_stub(
 
 
 def test_seed_connection_failing_defaults_to_none() -> None:
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     entry = _config_entry_stub()
     assert coordinator_module._seed_connection_failing(hass, entry) is None
 
@@ -2606,7 +2611,7 @@ async def test_connection_failing_survives_coordinator_recreation(
     entry pick the dedup back up and actually behave like a repeat failure
     (DEBUG, not ERROR) -- see the #145 follow-up report.
     """
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     entry = _config_entry_stub()
     coord = _bare_coordinator()
     coord.hass = hass
@@ -2713,7 +2718,7 @@ def test_init_rejected_host_raises_config_entry_error(
     entry = _config_entry_stub(host=host)
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
 
     with (
         patch.object(
@@ -2751,7 +2756,7 @@ async def test_initial_alerts_defaults_match_aiotruenas_keys() -> None:
     entry = _config_entry_stub()
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     with (
         patch.object(
             coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
@@ -2789,7 +2794,7 @@ def test_clear_persisted_connection_failing_removes_entry() -> None:
 
 
 def test_clear_persisted_connection_failing_noop_when_absent() -> None:
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     coordinator_module.clear_persisted_connection_failing(hass, "entry1")  # no raise
 
 
@@ -3169,6 +3174,191 @@ async def test_async_update_data_checks_legacy_issue_while_nas_unreachable() -> 
 
     coord._async_update_legacy_entry_issue.assert_awaited_once()
     coord._clear_stale_migration_rollback_issue.assert_called_once()
+
+
+def test_sync_statistics_issue_restores_from_cache_without_spook() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_called_once()
+    delete_mock.assert_not_called()
+    assert create_mock.call_args.args[:3] == (
+        coord.hass,
+        DOMAIN,
+        coord._statistics_issue_id(),
+    )
+
+
+async def test_async_update_data_restores_issue_when_legacy_check_raises() -> None:
+    """Restore runs before the precheck, so a failing check cannot leave it missing."""
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    coord._async_update_legacy_entry_issue = AsyncMock(
+        side_effect=OSError("filesystem")
+    )
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        pytest.raises(OSError),
+    ):
+        await coord._async_update_data()
+
+    create_mock.assert_called_once()
+    delete_mock.assert_not_called()
+
+
+def test_sync_statistics_issue_deletes_when_ignored_without_spook() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    coord.config_entry.options = {CONF_STATISTICS_CLEANUP_IGNORED: True}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_sync_statistics_issue_follows_spook_between_polls() -> None:
+    """The same cached orphans: silent while Spook is loaded, raised once it is gone."""
+    coord = _orphan_statistics_coordinator()
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord.hass.config.components = {"recorder", "spook"}
+        coord._sync_statistics_issue_before_poll()
+        create_mock.assert_not_called()
+        delete_mock.assert_called_once()
+
+        coord.hass.config.components = {"recorder"}
+        coord._sync_statistics_issue_before_poll()
+        create_mock.assert_called_once()
+        assert create_mock.call_args.kwargs["translation_placeholders"] == {
+            "count": "1"
+        }
+        assert delete_mock.call_count == 1
+
+        coord.hass.config.components = {"recorder", "spook"}
+        coord._sync_statistics_issue_before_poll()
+        assert create_mock.call_count == 1
+        assert delete_mock.call_count == 2
+
+
+@pytest.mark.parametrize("components", [{"spook"}, {"recorder"}])
+async def test_async_update_data_survives_a_failing_statistics_sync(
+    components: set[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A Repairs failure before the poll is logged and the poll still starts."""
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = components
+    coord._async_update_legacy_entry_issue = AsyncMock()
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+    coord._async_ensure_connected = AsyncMock(side_effect=OSError("stop here"))
+
+    with (
+        patch.object(
+            coordinator_module.ir, "async_create_issue", side_effect=RuntimeError("ir")
+        ) as create_mock,
+        patch.object(
+            coordinator_module.ir, "async_delete_issue", side_effect=RuntimeError("ir")
+        ) as delete_mock,
+        pytest.raises(OSError, match="stop here"),
+    ):
+        await coord._async_update_data()
+
+    # The poll carried on past the failed Repairs call, up to the connection step.
+    coord._async_update_legacy_entry_issue.assert_awaited_once()
+    coord._async_ensure_connected.assert_awaited_once()
+    # The Repairs call itself failed (not an earlier step), on the branch under test.
+    if "spook" in components:
+        delete_mock.assert_called_once()
+        create_mock.assert_not_called()
+    else:
+        create_mock.assert_called_once()
+        delete_mock.assert_not_called()
+    assert "Could not sync the statistics repair" in caplog.text
+
+
+def test_update_statistics_issue_logs_the_suppression_while_spook_loaded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder", "spook"}
+    with (
+        caplog.at_level(logging.DEBUG, logger=coordinator_module.__name__),
+        patch.object(coordinator_module.ir, "async_create_issue"),
+        patch.object(coordinator_module.ir, "async_delete_issue"),
+    ):
+        coord._update_statistics_issue()
+    assert "suppressed (spook loaded)" in caplog.text
+
+
+def test_sync_statistics_issue_no_cache_no_create_without_spook() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"recorder"}
+    coord.orphaned_statistics = []
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
+
+
+async def test_async_update_data_withdraws_issue_when_legacy_check_raises() -> None:
+    """A failing precheck must not keep a duplicate of Spook's repair alive."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"spook"}
+    coord._async_update_legacy_entry_issue = AsyncMock(
+        side_effect=OSError("filesystem")
+    )
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        pytest.raises(OSError),
+    ):
+        await coord._async_update_data()
+
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+async def test_async_update_data_withdraws_issue_while_nas_unreachable() -> None:
+    """A failing poll must not leave a duplicate of Spook's repair behind."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"spook"}
+    coord._async_ensure_connected = AsyncMock(
+        side_effect=coordinator_module.UpdateFailed("offline")
+    )
+    _stub_local_issue_checks(coord)
+
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        pytest.raises(coordinator_module.UpdateFailed),
+    ):
+        await coord._async_update_data()
+
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
 
 
 async def test_async_update_data_survives_get_app_stats_failure() -> None:
@@ -3598,6 +3788,40 @@ async def test_async_detect_orphaned_statistics_handles_listing_exception() -> N
     assert coord.orphaned_statistics == []
 
 
+def _detection_coordinator() -> tuple[TrueNASCoordinator, str]:
+    """Return a coordinator wired for orphan detection plus its device slug."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"recorder"}
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.config_entry.options = {}
+    slug = slugify(DEFAULT_DEVICE_NAME)
+    coord._device_slug = slug
+    return coord, slug
+
+
+@contextmanager
+def _patched_detection(stat_ids: list[Any], **create_kwargs: Any) -> Iterator[Any]:
+    """Patch the recorder listing and the registries; yield the create-issue mock."""
+    ent_reg = MagicMock()
+    ent_reg.async_get.return_value = None
+    with (
+        patch.object(
+            coordinator_module,
+            "get_instance",
+            return_value=MagicMock(
+                async_add_executor_job=AsyncMock(return_value=stat_ids)
+            ),
+        ),
+        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
+        patch.object(
+            coordinator_module.ir, "async_create_issue", **create_kwargs
+        ) as create_mock,
+    ):
+        yield create_mock
+
+
 async def test_async_detect_orphaned_statistics_filters_matching_ids() -> None:
     """Matching ids are kept, everything else dropped — and the result is sorted."""
     coord = _bare_coordinator()
@@ -3634,6 +3858,20 @@ async def test_async_detect_orphaned_statistics_filters_matching_ids() -> None:
         f"sensor.{slug}_cpu_usage",
     ]
     create_mock.assert_called_once()
+
+
+async def test_async_detect_orphaned_statistics_survives_a_failing_repairs_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A Repairs failure after detection is logged and never fails the poll."""
+    coord, slug = _detection_coordinator()
+    stat_ids = [{"statistic_id": f"sensor.{slug}_cpu_usage", "source": "recorder"}]
+    with _patched_detection(stat_ids, side_effect=RuntimeError("ir")) as create_mock:
+        await coord.async_detect_orphaned_statistics()
+
+    create_mock.assert_called_once()
+    assert coord.orphaned_statistics == [f"sensor.{slug}_cpu_usage"]
+    assert "Could not update the statistics repair after the poll" in caplog.text
 
 
 async def test_async_detect_orphaned_statistics_ignores_other_entrys_device() -> None:
@@ -3684,27 +3922,10 @@ async def test_async_detect_orphaned_statistics_logs_ids_on_change(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The full id list is logged once per change, not on every poll."""
-    coord = _bare_coordinator()
-    coord.hass = MagicMock()
-    coord.hass.config.components = {"recorder"}
-    coord.config_entry = MagicMock()
-    coord.config_entry.entry_id = "entry1"
-    coord.config_entry.options = {}
-    slug = slugify(DEFAULT_DEVICE_NAME)
-    coord._device_slug = slug
+    coord, slug = _detection_coordinator()
     stat_ids = [{"statistic_id": f"sensor.{slug}_cpu_usage", "source": "recorder"}]
-    ent_reg = MagicMock()
-    ent_reg.async_get.return_value = None
     with (
-        patch.object(
-            coordinator_module,
-            "get_instance",
-            return_value=MagicMock(
-                async_add_executor_job=AsyncMock(return_value=stat_ids)
-            ),
-        ),
-        patch.object(coordinator_module.er, "async_get", return_value=ent_reg),
-        patch.object(coordinator_module.ir, "async_create_issue"),
+        _patched_detection(stat_ids),
         caplog.at_level("DEBUG", logger=coordinator_module.__name__),
     ):
         await coord.async_detect_orphaned_statistics()
@@ -3823,6 +4044,102 @@ def _orphan_statistics_coordinator() -> TrueNASCoordinator:
     coord.config_entry.options = {}
     coord.orphaned_statistics = ["sensor.truenas_x"]
     return coord
+
+
+def test_statistics_issue_silent_while_spook_loaded() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder", "spook"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_statistics_issue_silent_while_spook_loaded_and_ignored() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder", "spook"}
+    coord.config_entry.options = {CONF_STATISTICS_CLEANUP_IGNORED: True}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_sync_statistics_issue_before_poll_removes_issue_without_orphans() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"spook"}
+    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+        coord._sync_statistics_issue_before_poll()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_sync_statistics_issue_before_poll_noop_without_spook() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"recorder"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
+
+
+def test_withdraw_statistics_issue_if_spook_deletes_with_spook_loaded() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"spook"}
+    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+        coord.withdraw_statistics_issue_if_spook()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_withdraw_statistics_issue_if_spook_noop_without_spook_direct() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord.withdraw_statistics_issue_if_spook()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
+
+
+def test_statistics_issue_raised_without_spook() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    create_mock.assert_called_once()
+    assert create_mock.call_args.args[:3] == (
+        coord.hass,
+        DOMAIN,
+        coord._statistics_issue_id(),
+    )
+    delete_mock.assert_not_called()
 
 
 def _stub_with_config_entry_id(

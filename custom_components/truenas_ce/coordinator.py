@@ -87,6 +87,7 @@ from .const import (
     MONITOR_GROUP_SNAPSHOTS,
     MONITOR_GROUP_UPS,
     MONITOR_GROUP_VMS,
+    SPOOK_DOMAIN,
 )
 from .event_push import SubscriptionCircuitBreaker, SubscriptionPushConsumer
 from .helper import async_legacy_code_installed, async_legacy_integration_resolvable
@@ -1437,6 +1438,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Update TrueNAS data."""
 
+        # First, so a failing check or poll below cannot leave a duplicate issue.
+        self._sync_statistics_issue_before_poll()
+
         # Home Assistant-side only, so run before anything that needs the NAS:
         # offer to remove a legacy entry whose integration files are gone, then
         # withdraw a lingering rollback issue once the old integration is gone.
@@ -1600,7 +1604,13 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 len(self.orphaned_statistics),
                 ", ".join(self.orphaned_statistics) or "none",
             )
-        self._update_statistics_issue()
+        try:
+            self._update_statistics_issue()
+        except Exception:  # noqa: BLE001 - a Repairs side effect must not fail a poll
+            _LOGGER.exception(
+                "Could not update the statistics repair after the poll (entry %s)",
+                self.config_entry.entry_id,
+            )
 
     async def async_count_orphans_with_data(self) -> int:
         """Return how many orphaned statistics still hold recorded data points.
@@ -1629,10 +1639,45 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return len(self.orphaned_statistics)
 
+    def _sync_statistics_issue_before_poll(self) -> None:
+        """Withdraw the issue while Spook is loaded, else restore it from known orphans.
+
+        Runs before the poll, so the Repairs state does not depend on the poll
+        succeeding. An empty orphan list (before the first detection) is left
+        alone, so nothing flickers at startup. A failing Repairs call is logged and
+        never fails the poll.
+        """
+        try:
+            if SPOOK_DOMAIN in self.hass.config.components:
+                self.withdraw_statistics_issue_if_spook()
+            elif self.orphaned_statistics:
+                self._update_statistics_issue()
+        except Exception:  # noqa: BLE001 - a Repairs side effect must not fail a poll
+            _LOGGER.exception(
+                "Could not sync the statistics repair before the poll (entry %s)",
+                self.config_entry.entry_id,
+            )
+
+    def withdraw_statistics_issue_if_spook(self) -> None:
+        """Remove the Repairs issue while Spook is loaded (also used on unload)."""
+        if SPOOK_DOMAIN in self.hass.config.components:
+            ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
+
     def _update_statistics_issue(self) -> None:
-        """Create or clear the Repairs issue based on the current orphan state."""
+        """Create or clear the Repairs issue based on the current orphan state.
+
+        Stays silent while Spook is loaded: it raises the same repair, and two
+        Repairs entries for one problem only confuse the user. The diagnostic
+        button and the detection keep working either way.
+        """
         ignored = self.config_entry.options.get(CONF_STATISTICS_CLEANUP_IGNORED, False)
-        if self.orphaned_statistics and not ignored:
+        spook_loaded = SPOOK_DOMAIN in self.hass.config.components
+        if spook_loaded and self.orphaned_statistics and not ignored:
+            _LOGGER.debug(
+                "Repairs issue for %d orphaned statistic(s) suppressed (spook loaded)",
+                len(self.orphaned_statistics),
+            )
+        if self.orphaned_statistics and not ignored and not spook_loaded:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,

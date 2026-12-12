@@ -1908,6 +1908,7 @@ async def test_async_unload_entry_stops_coordinator_on_success() -> None:
 
     calls: list[str] = []
     coordinator = SimpleNamespace(
+        withdraw_statistics_issue_if_spook=MagicMock(),
         stop_snapshot_cleanup=AsyncMock(side_effect=lambda: calls.append("cleanup")),
         stop_app_stats=AsyncMock(),
         stop_alerts=AsyncMock(),
@@ -1960,13 +1961,49 @@ _UNLOAD_STOPS = (
 def _stoppable_coordinator(**failing: Any) -> SimpleNamespace:
     """A coordinator whose stops and ``api.close`` are mocks (``failing``: effects)."""
     coordinator = SimpleNamespace(
-        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None)))
+        api=SimpleNamespace(close=AsyncMock(side_effect=failing.pop("close", None))),
+        withdraw_statistics_issue_if_spook=MagicMock(),
     )
     for name in _UNLOAD_STOPS:
         stop = AsyncMock(side_effect=failing.pop(name, None))
         stop.__name__ = name  # bound methods have one; the log line names the step
         setattr(coordinator, name, stop)
     return coordinator
+
+
+async def test_async_unload_entry_calls_statistics_issue_withdrawal() -> None:
+    coordinator = _stoppable_coordinator()
+    await _unload_with(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+
+
+async def test_async_unload_entry_survives_a_failing_withdrawal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing withdrawal is logged, not raised, and skips no cleanup step."""
+    coordinator = _stoppable_coordinator()
+    coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
+    assert await _unload_with(coordinator) is True
+    _assert_every_unload_step_ran(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+    assert "Could not withdraw the statistics repair for entry e1" in caplog.text
+
+
+async def test_async_unload_entry_withdraws_statistics_issue_when_cancelled() -> None:
+    """A cancelled stop still withdraws the issue, and the cancellation propagates."""
+    coordinator = _stoppable_coordinator(stop_alerts=asyncio.CancelledError)
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+
+
+async def test_async_unload_entry_keeps_cancellation_when_withdrawal_fails() -> None:
+    coordinator = _stoppable_coordinator(stop_alerts=asyncio.CancelledError)
+    coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+    _assert_every_unload_step_ran(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
 
 
 async def _unload_with(coordinator: SimpleNamespace) -> bool:
@@ -2094,11 +2131,14 @@ async def test_async_unload_entry_noop_when_platform_unload_fails() -> None:
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
     entry = _config_entry(entry_id="e1")
     entry.runtime_data = MagicMock()
+    coordinator = _stoppable_coordinator()
 
-    result = await async_unload_entry(hass, entry)
+    with patch.object(init_module, "get_truenas_coordinator", return_value=coordinator):
+        result = await async_unload_entry(hass, entry)
 
     assert result is False
     assert hasattr(entry, "runtime_data")
+    coordinator.withdraw_statistics_issue_if_spook.assert_not_called()
 
 
 async def test_async_unload_entry_handles_missing_coordinator() -> None:
