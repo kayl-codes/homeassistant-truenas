@@ -128,7 +128,7 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._connection_failing_reason = None
     coord._expected_disconnect_reason = None
     coord._expected_disconnect_deadline = None
-    coord.hass = SimpleNamespace(data={})
+    coord.hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     coord.config_entry = SimpleNamespace(
         entry_id="test-entry",
         data={
@@ -2012,7 +2012,7 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
         patch.object(coordinator_module, "TrueNASState"),
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        hass = SimpleNamespace(data={})
+        hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
         coord = TrueNASCoordinator(hass, entry)
 
     assert api_cls.call_args.kwargs["username"] == "admin"
@@ -2037,7 +2037,9 @@ def test_init_keeps_the_username_issue_without_a_stored_username(
         patch.object(coordinator_module, "TrueNASState"),
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        TrueNASCoordinator(SimpleNamespace(data={}), entry)
+        TrueNASCoordinator(
+            SimpleNamespace(data={}, config=SimpleNamespace(components=set())), entry
+        )
 
     delete_mock.assert_not_called()
 
@@ -2517,7 +2519,7 @@ def _config_entry_stub(
 
 
 def test_seed_connection_failing_defaults_to_none() -> None:
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     entry = _config_entry_stub()
     assert coordinator_module._seed_connection_failing(hass, entry) is None
 
@@ -2606,7 +2608,7 @@ async def test_connection_failing_survives_coordinator_recreation(
     entry pick the dedup back up and actually behave like a repeat failure
     (DEBUG, not ERROR) -- see the #145 follow-up report.
     """
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     entry = _config_entry_stub()
     coord = _bare_coordinator()
     coord.hass = hass
@@ -2713,7 +2715,7 @@ def test_init_rejected_host_raises_config_entry_error(
     entry = _config_entry_stub(host=host)
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
 
     with (
         patch.object(
@@ -2751,7 +2753,7 @@ async def test_initial_alerts_defaults_match_aiotruenas_keys() -> None:
     entry = _config_entry_stub()
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     with (
         patch.object(
             coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
@@ -2789,7 +2791,7 @@ def test_clear_persisted_connection_failing_removes_entry() -> None:
 
 
 def test_clear_persisted_connection_failing_noop_when_absent() -> None:
-    hass = SimpleNamespace(data={})
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
     coordinator_module.clear_persisted_connection_failing(hass, "entry1")  # no raise
 
 
@@ -3169,6 +3171,27 @@ async def test_async_update_data_checks_legacy_issue_while_nas_unreachable() -> 
 
     coord._async_update_legacy_entry_issue.assert_awaited_once()
     coord._clear_stale_migration_rollback_issue.assert_called_once()
+
+
+async def test_async_update_data_withdraws_issue_while_nas_unreachable() -> None:
+    """A failing poll must not leave a duplicate of Spook's repair behind."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"spook"}
+    coord._async_ensure_connected = AsyncMock(
+        side_effect=coordinator_module.UpdateFailed("offline")
+    )
+    _stub_local_issue_checks(coord)
+
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        pytest.raises(coordinator_module.UpdateFailed),
+    ):
+        await coord._async_update_data()
+
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
 
 
 async def test_async_update_data_survives_get_app_stats_failure() -> None:
@@ -3852,6 +3875,30 @@ def test_statistics_issue_silent_while_spook_loaded_and_ignored() -> None:
     delete_mock.assert_called_once_with(
         coord.hass, DOMAIN, coord._statistics_issue_id()
     )
+
+
+def test_withdraw_statistics_issue_if_spook_removes_issue_without_orphans() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"spook"}
+    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+        coord._withdraw_statistics_issue_if_spook()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
+def test_withdraw_statistics_issue_if_spook_noop_without_spook() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"recorder"}
+    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+        coord._withdraw_statistics_issue_if_spook()
+    delete_mock.assert_not_called()
 
 
 def test_statistics_issue_raised_without_spook() -> None:

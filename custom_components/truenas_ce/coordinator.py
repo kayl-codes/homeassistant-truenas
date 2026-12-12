@@ -1444,6 +1444,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # (The rollback issue is only ever raised on demand by the button.)
         await self._async_update_legacy_entry_issue()
         self._clear_stale_migration_rollback_issue()
+        # Before the connection, so a failing poll cannot leave a duplicate issue.
+        self._withdraw_statistics_issue_if_spook()
 
         await self._async_ensure_connected()
 
@@ -1629,6 +1631,11 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Could not probe orphaned statistics for data points", exc_info=True
             )
             return len(self.orphaned_statistics)
+
+    def _withdraw_statistics_issue_if_spook(self) -> None:
+        """Remove the Repairs issue while Spook is loaded, independent of polling."""
+        if SPOOK_DOMAIN in self.hass.config.components:
+            ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
 
     def _update_statistics_issue(self) -> None:
         """Create or clear the Repairs issue based on the current orphan state.
