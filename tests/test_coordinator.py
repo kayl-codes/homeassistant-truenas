@@ -3988,8 +3988,12 @@ def test_withdraw_statistics_issue_if_spook_deletes_with_spook_loaded() -> None:
 def test_withdraw_statistics_issue_if_spook_noop_without_spook_direct() -> None:
     coord = _orphan_statistics_coordinator()
     coord.hass.config.components = {"recorder"}
-    with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
         coord.withdraw_statistics_issue_if_spook()
+    create_mock.assert_not_called()
     delete_mock.assert_not_called()
 
 
