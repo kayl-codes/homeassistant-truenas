@@ -3173,6 +3173,74 @@ async def test_async_update_data_checks_legacy_issue_while_nas_unreachable() -> 
     coord._clear_stale_migration_rollback_issue.assert_called_once()
 
 
+def test_sync_statistics_issue_restores_from_cache_without_spook() -> None:
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_called_once()
+    assert create_mock.call_args.args[:3] == (
+        coord.hass,
+        DOMAIN,
+        coord._statistics_issue_id(),
+    )
+
+
+async def test_async_update_data_restores_issue_when_legacy_check_raises() -> None:
+    """Restore runs before the precheck, so a failing check cannot leave it missing."""
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    coord._async_update_legacy_entry_issue = AsyncMock(
+        side_effect=OSError("filesystem")
+    )
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        pytest.raises(OSError),
+    ):
+        await coord._async_update_data()
+
+    create_mock.assert_called_once()
+
+
+def test_sync_statistics_issue_no_cache_no_create_without_spook() -> None:
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.config_entry = MagicMock()
+    coord.config_entry.entry_id = "entry1"
+    coord.hass.config.components = {"recorder"}
+    coord.orphaned_statistics = []
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._sync_statistics_issue_before_poll()
+    create_mock.assert_not_called()
+    delete_mock.assert_not_called()
+
+
+async def test_async_update_data_withdraws_issue_when_legacy_check_raises() -> None:
+    """A failing precheck must not keep a duplicate of Spook's repair alive."""
+    coord = _bare_coordinator()
+    coord.hass = MagicMock()
+    coord.hass.config.components = {"spook"}
+    coord._async_update_legacy_entry_issue = AsyncMock(
+        side_effect=OSError("filesystem")
+    )
+    coord._clear_stale_migration_rollback_issue = MagicMock()
+
+    with (
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+        pytest.raises(OSError),
+    ):
+        await coord._async_update_data()
+
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
 async def test_async_update_data_withdraws_issue_while_nas_unreachable() -> None:
     """A failing poll must not leave a duplicate of Spook's repair behind."""
     coord = _bare_coordinator()
@@ -3877,27 +3945,27 @@ def test_statistics_issue_silent_while_spook_loaded_and_ignored() -> None:
     )
 
 
-def test_withdraw_statistics_issue_if_spook_removes_issue_without_orphans() -> None:
+def test_sync_statistics_issue_before_poll_removes_issue_without_orphans() -> None:
     coord = _bare_coordinator()
     coord.hass = MagicMock()
     coord.config_entry = MagicMock()
     coord.config_entry.entry_id = "entry1"
     coord.hass.config.components = {"spook"}
     with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
-        coord._withdraw_statistics_issue_if_spook()
+        coord._sync_statistics_issue_before_poll()
     delete_mock.assert_called_once_with(
         coord.hass, DOMAIN, coord._statistics_issue_id()
     )
 
 
-def test_withdraw_statistics_issue_if_spook_noop_without_spook() -> None:
+def test_sync_statistics_issue_before_poll_noop_without_spook() -> None:
     coord = _bare_coordinator()
     coord.hass = MagicMock()
     coord.config_entry = MagicMock()
     coord.config_entry.entry_id = "entry1"
     coord.hass.config.components = {"recorder"}
     with patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock:
-        coord._withdraw_statistics_issue_if_spook()
+        coord._sync_statistics_issue_before_poll()
     delete_mock.assert_not_called()
 
 

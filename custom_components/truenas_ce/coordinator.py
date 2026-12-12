@@ -1438,14 +1438,15 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Update TrueNAS data."""
 
+        # First, so a failing check or poll below cannot leave a duplicate issue.
+        self._sync_statistics_issue_before_poll()
+
         # Home Assistant-side only, so run before anything that needs the NAS:
         # offer to remove a legacy entry whose integration files are gone, then
         # withdraw a lingering rollback issue once the old integration is gone.
         # (The rollback issue is only ever raised on demand by the button.)
         await self._async_update_legacy_entry_issue()
         self._clear_stale_migration_rollback_issue()
-        # Before the connection, so a failing poll cannot leave a duplicate issue.
-        self._withdraw_statistics_issue_if_spook()
 
         await self._async_ensure_connected()
 
@@ -1632,10 +1633,17 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return len(self.orphaned_statistics)
 
-    def _withdraw_statistics_issue_if_spook(self) -> None:
-        """Remove the Repairs issue while Spook is loaded, independent of polling."""
+    def _sync_statistics_issue_before_poll(self) -> None:
+        """Withdraw the issue while Spook is loaded, else restore it from known orphans.
+
+        Runs before the poll, so the Repairs state does not depend on the poll
+        succeeding. An empty orphan list (before the first detection) is left
+        alone, so nothing flickers at startup.
+        """
         if SPOOK_DOMAIN in self.hass.config.components:
             ir.async_delete_issue(self.hass, DOMAIN, self._statistics_issue_id())
+        elif self.orphaned_statistics:
+            self._update_statistics_issue()
 
     def _update_statistics_issue(self) -> None:
         """Create or clear the Repairs issue based on the current orphan state.
