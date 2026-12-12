@@ -864,14 +864,19 @@ async def async_unload_entry(
         try:
             if coordinator is not None:
                 await _async_stop_coordinator(coordinator)
-                # No poll runs after unload, so withdraw here, not in the poll.
-                coordinator.withdraw_statistics_issue_if_spook()
         finally:
             # Also on a cancelled unload: every stop and the close have been
             # attempted, so runtime_data must not keep handing out the coordinator.
             if hasattr(config_entry, "runtime_data"):
                 del config_entry.runtime_data
             clear_persisted_connection_failing(hass, config_entry.entry_id)
+            # Last, so a failure here cannot skip the cleanup above. No poll runs
+            # after unload, so the issue is withdrawn here, also on a cancelled stop.
+            if coordinator is not None:
+                try:
+                    coordinator.withdraw_statistics_issue_if_spook()
+                except Exception:  # noqa: BLE001 - never replace an in-flight unload error
+                    _LOGGER.exception("Could not withdraw the statistics repair")
 
     return unload_ok
 

@@ -3176,9 +3176,13 @@ async def test_async_update_data_checks_legacy_issue_while_nas_unreachable() -> 
 def test_sync_statistics_issue_restores_from_cache_without_spook() -> None:
     coord = _orphan_statistics_coordinator()
     coord.hass.config.components = {"recorder"}
-    with patch.object(coordinator_module.ir, "async_create_issue") as create_mock:
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
         coord._sync_statistics_issue_before_poll()
     create_mock.assert_called_once()
+    delete_mock.assert_not_called()
     assert create_mock.call_args.args[:3] == (
         coord.hass,
         DOMAIN,
@@ -3197,11 +3201,13 @@ async def test_async_update_data_restores_issue_when_legacy_check_raises() -> No
 
     with (
         patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
         pytest.raises(OSError),
     ):
         await coord._async_update_data()
 
     create_mock.assert_called_once()
+    delete_mock.assert_not_called()
 
 
 def test_sync_statistics_issue_no_cache_no_create_without_spook() -> None:

@@ -1977,11 +1977,26 @@ async def test_async_unload_entry_calls_statistics_issue_withdrawal() -> None:
     coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
 
 
-async def test_async_unload_entry_stops_everything_if_withdrawal_fails() -> None:
-    """A failing withdrawal must not skip the stop steps that follow the stop."""
+async def test_async_unload_entry_survives_a_failing_withdrawal() -> None:
+    """A failing withdrawal is logged, not raised, and skips no cleanup step."""
     coordinator = _stoppable_coordinator()
     coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
-    with pytest.raises(RuntimeError):
+    assert await _unload_with(coordinator) is True
+    _assert_every_unload_step_ran(coordinator)
+
+
+async def test_async_unload_entry_withdraws_statistics_issue_when_cancelled() -> None:
+    """A cancelled stop still withdraws the issue, and the cancellation propagates."""
+    coordinator = _stoppable_coordinator(stop_alerts=asyncio.CancelledError)
+    with pytest.raises(asyncio.CancelledError):
+        await _unload_with(coordinator)
+    coordinator.withdraw_statistics_issue_if_spook.assert_called_once()
+
+
+async def test_async_unload_entry_keeps_cancellation_when_withdrawal_fails() -> None:
+    coordinator = _stoppable_coordinator(stop_alerts=asyncio.CancelledError)
+    coordinator.withdraw_statistics_issue_if_spook.side_effect = RuntimeError("ir")
+    with pytest.raises(asyncio.CancelledError):
         await _unload_with(coordinator)
     _assert_every_unload_step_ran(coordinator)
 
