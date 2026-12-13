@@ -61,3 +61,12 @@ Use this file as a review checklist. Flag a violation only when the diff actuall
   Exception: `home-assistant/actions/hassfest@master` and `hacs/action@main` intentionally track their branch so validation never goes stale.
 - [ ] **Every workflow has least-privilege `permissions:`** (start from `contents: read`), set at workflow level (inherited by all jobs) or per job; a job without its own block is fine when the workflow-level one is already minimal.
 - [ ] **Secrets are passed via `env:`**, not expanded inline in `run:` (S7636).
+
+## Recurring finding classes
+
+- [ ] **Discovery matches the right existing entry.** Does a discovered device match an existing entry by IP, hostname, port, link scope or system ID without suppressing another device or sending credentials to the wrong endpoint? (Resolved list RS-003, 42 findings.)
+- [ ] **Unexpected data does not fail silently.** Are `None`, wrong types, bool/float, overflow, placeholders such as `"unknown"` and missing fields checked, and does a fallback log instead of returning a wrong value? (RS-008, 92 findings.)
+- [ ] **Repair issues and persisted markers stay consistent.** Do repair issues, markers, legacy or rollback state and caches stay correct after an error, restart, unload or external change (order, fingerprint, sync before poll)? (RS-009, 46 findings.)
+- [ ] **Unique IDs and keys stay stable.** Do `unique_id`, device identifiers and map keys keep their type, avoid collisions and renames, and does the migration cover the special cases? (RS-010, 22 findings.)
+- [ ] **Release-notes baseline is the right one.** Does the generator pick the right baseline and tag snapshot (SHA rather than name, version comparison, paging beyond 250 commits), and do its tests check the full text? (RS-012, 19 findings.)
+- [ ] **Actions do not rely on a stale pre-check.** Does an action (scrub, upgrade restart, job adoption) run on a pre-check that may be outdated, and are job results assigned to the right run? (RS-014, 21 findings.)
