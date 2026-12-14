@@ -595,7 +595,7 @@ To completely remove the integration from Home Assistant:
 2. To also remove the code, open the **Marketplace** (**HACS** on Home Assistant 2026.10 and older), search for **TrueNAS CE**, open its menu (⋮) and select **Remove**, then restart Home Assistant.
 3. Optionally revoke the API key that was created for the integration in the TrueNAS UI (**Credentials → Users → API Keys**), since it is no longer needed.
 
-Long-term statistics recorded for the sensors are kept by Home Assistant's recorder and expire with your regular recorder purge settings; no manual cleanup is required.
+Long-term statistics recorded for the sensors stay in Home Assistant's recorder: the recorder purge settings only trim the state history and the short-term statistics, never the long-term ones. After the entities are gone these statistics are orphaned. If you do not want to keep them, delete them under **Developer tools → Statistics**.
 
 # Development
 
