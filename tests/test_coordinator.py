@@ -4142,6 +4142,23 @@ def test_statistics_issue_raised_without_spook() -> None:
     delete_mock.assert_not_called()
 
 
+def test_statistics_issue_not_raised_by_a_refresh_after_the_entry_was_removed() -> None:
+    """A refresh still running when the entry is removed must not bring it back."""
+    coord = _orphan_statistics_coordinator()
+    coord.hass.config.components = {"recorder"}
+    coord.hass.config_entries.async_get_entry.return_value = None
+    with (
+        patch.object(coordinator_module.ir, "async_create_issue") as create_mock,
+        patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
+    ):
+        coord._update_statistics_issue()
+    coord.hass.config_entries.async_get_entry.assert_called_once_with("entry1")
+    create_mock.assert_not_called()
+    delete_mock.assert_called_once_with(
+        coord.hass, DOMAIN, coord._statistics_issue_id()
+    )
+
+
 def _stub_with_config_entry_id(
     hass: object, domain: str, issue_id: str, *, config_entry_id: str | None = None
 ) -> None:
