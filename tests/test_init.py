@@ -1898,11 +1898,13 @@ async def test_async_remove_entry_withdraws_the_entry_issues() -> None:
     with patch.object(init_module.ir, "async_delete_issue") as delete_mock:
         await async_remove_entry(hass, _config_entry(entry_id="e1"))
 
-    assert delete_mock.call_count == 2
+    # The legacy_entry_orphaned issue is deliberately absent: it outlives the entry.
+    assert delete_mock.call_count == 3
     delete_mock.assert_has_calls(
         [
             call(hass, DOMAIN, "username_unknown_e1"),
             call(hass, DOMAIN, "statistics_orphaned_e1"),
+            call(hass, DOMAIN, "migration_rollback_available_e1"),
         ],
         any_order=True,
     )

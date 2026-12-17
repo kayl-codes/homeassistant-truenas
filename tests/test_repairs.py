@@ -328,7 +328,9 @@ async def test_migration_rollback_ignore_deletes_issue() -> None:
     ) as delete_issue:
         result = await flow.async_step_ignore()
 
-    delete_issue.assert_called_once()
+    delete_issue.assert_called_once_with(
+        flow.hass, "truenas_ce", "migration_rollback_available_entry2"
+    )
     assert result["type"] == "create_entry"
 
 
