@@ -1891,14 +1891,17 @@ async def test_async_setup_entry_refresh_listener_dispatches_update_signal() -> 
     )
 
 
-async def test_async_remove_entry_withdraws_the_username_issue() -> None:
-    """Home Assistant before 2026.11 would keep the issue of a removed entry."""
+async def test_async_remove_entry_withdraws_the_entry_issues() -> None:
+    """Home Assistant before 2026.11 would keep the issues of a removed entry."""
     hass = MagicMock()
 
     with patch.object(init_module.ir, "async_delete_issue") as delete_mock:
         await async_remove_entry(hass, _config_entry(entry_id="e1"))
 
-    delete_mock.assert_called_once_with(hass, DOMAIN, "username_unknown_e1")
+    assert delete_mock.call_args_list == [
+        call(hass, DOMAIN, "username_unknown_e1"),
+        call(hass, DOMAIN, "statistics_orphaned_e1"),
+    ]
 
 
 async def test_async_unload_entry_stops_coordinator_on_success() -> None:
