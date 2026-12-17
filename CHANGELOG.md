@@ -22,6 +22,12 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   Once Home Assistant runs without Spook, the integration raises it again, unless you chose to
   ignore it. Detection and the **Clean up orphaned statistics** button keep working. Covered by
   automated tests; not yet verified on a real Home Assistant with orphaned statistics present. (#270)
+- **Orphaned-statistics repair stayed after removing the integration.** Deleting the TrueNAS CE
+  entry now also removes its Repairs issue for orphaned statistics, and a poll still running at
+  that moment no longer raises it again. Before Home Assistant 2026.11 a Repairs issue is not tied
+  to its config entry, so it could stay in the list with no integration left behind its fix. The
+  statistics themselves stay in the recorder. Covered by automated tests; not yet verified on a
+  real Home Assistant. (#274)
 
 ## [2.14.0] — App-Upgrade Backups, Username Login & Resilver Sensors
 
