@@ -29,7 +29,7 @@ from .const import (
     MIGRATION_LEGACY_ENTRY_ID,
     MIGRATION_RECORDS,
 )
-from .coordinator import get_truenas_coordinator
+from .coordinator import get_truenas_coordinator, statistics_issue_id
 from .helper import async_legacy_code_installed
 from .migration import async_rollback_to_legacy
 
@@ -118,9 +118,7 @@ class StatisticsCleanupRepairFlow(RepairsFlow):
                 entry,
                 options={**entry.options, CONF_STATISTICS_CLEANUP_IGNORED: True},
             )
-        ir.async_delete_issue(
-            self.hass, DOMAIN, f"{ISSUE_STATISTICS_ORPHANED}_{self._entry_id}"
-        )
+        ir.async_delete_issue(self.hass, DOMAIN, statistics_issue_id(self._entry_id))
         return self.async_create_entry(title="", data={})
 
 

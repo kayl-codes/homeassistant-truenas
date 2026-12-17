@@ -1682,7 +1682,18 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Repairs issue for %d orphaned statistic(s) suppressed (spook loaded)",
                 len(self.orphaned_statistics),
             )
-        if self.orphaned_statistics and not ignored and not spook_loaded:
+        # A refresh requested before the entry was removed may finish afterwards
+        # (nothing cancels it); it must not bring the issue back, see
+        # async_remove_entry.
+        entry_removed = (
+            self.hass.config_entries.async_get_entry(self.config_entry.entry_id) is None
+        )
+        if (
+            self.orphaned_statistics
+            and not ignored
+            and not spook_loaded
+            and not entry_removed
+        ):
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,

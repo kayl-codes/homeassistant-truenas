@@ -895,8 +895,9 @@ async def async_remove_entry(  # NOSONAR
     """Withdraw the entry's Repairs issues that nothing else would clear.
 
     Home Assistant before 2026.11 does not tie issues to their config entry.
-    Both issues are raised by the coordinator while the entry is loaded; the
-    entry is already unloaded here, so nothing recreates them.
+    Both issues are raised by the coordinator while the entry is loaded. The
+    entry is unloaded here; a refresh that was still running finds the entry
+    gone and no longer raises the statistics issue.
     """
     entry_id = config_entry.entry_id
     ir.async_delete_issue(hass, DOMAIN, username_issue_id(entry_id))
