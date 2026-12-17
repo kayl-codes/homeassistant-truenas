@@ -113,6 +113,11 @@ def username_issue_id(entry_id: str) -> str:
     return f"{ISSUE_USERNAME_UNKNOWN}_{entry_id}"
 
 
+def statistics_issue_id(entry_id: str) -> str:
+    """Return the per-entry Repairs issue id for orphaned statistics."""
+    return f"{ISSUE_STATISTICS_ORPHANED}_{entry_id}"
+
+
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
 _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
@@ -1551,7 +1556,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ---------------------------
     def _statistics_issue_id(self) -> str:
         """Return the per-entry Repairs issue id for orphaned statistics."""
-        return f"{ISSUE_STATISTICS_ORPHANED}_{self.config_entry.entry_id}"
+        return statistics_issue_id(self.config_entry.entry_id)
 
     async def async_detect_orphaned_statistics(self) -> None:
         """Find recorder statistic_ids of this config entry with no live entity.
@@ -1677,7 +1682,18 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Repairs issue for %d orphaned statistic(s) suppressed (spook loaded)",
                 len(self.orphaned_statistics),
             )
-        if self.orphaned_statistics and not ignored and not spook_loaded:
+        # A refresh requested before the entry was removed may finish afterwards
+        # (nothing cancels it); it must not bring the issue back, see
+        # async_remove_entry.
+        entry_removed = (
+            self.hass.config_entries.async_get_entry(self.config_entry.entry_id) is None
+        )
+        if (
+            self.orphaned_statistics
+            and not ignored
+            and not spook_loaded
+            and not entry_removed
+        ):
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
