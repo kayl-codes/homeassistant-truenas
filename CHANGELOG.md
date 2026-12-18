@@ -28,6 +28,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   to its config entry, so it could stay in the list with no integration left behind its fix. The
   statistics themselves stay in the recorder. Covered by automated tests; not yet verified on a
   real Home Assistant. (#274)
+- **Rollback repair stayed after removing the integration.** Deleting the TrueNAS CE entry now
+  also removes an unanswered "rollback available" entry under **Repairs**, raised by the
+  **Roll back migration** button. That entry is not tied to its config entry on any Home Assistant
+  version, so it stayed in the list with no integration left behind it. Covered by automated tests;
+  not yet verified on a real Home Assistant. (#275)
 
 ## [2.14.0] — App-Upgrade Backups, Username Login & Resilver Sensors
 
