@@ -278,7 +278,8 @@ class TrueNASUpdate(TrueNASEntity, UpdateEntity):
         """Link to the release notes of the pending version."""
         if not self._data.get("update_available"):
             return None
-        return release_notes_url(str(self._data.get("update_version")))
+        version = self._data.get("update_version")
+        return release_notes_url(version) if isinstance(version, str) else None
 
     async def async_release_notes(self) -> str | None:
         """Return the TrueNAS release notes of the pending version.
@@ -286,10 +287,13 @@ class TrueNASUpdate(TrueNASEntity, UpdateEntity):
         Fetched from the TrueNAS documentation only when the update dialog is
         opened. ``None`` if no update is pending.
         """
+        version = self._data.get("update_version")
         if not self._data.get("update_available"):
             return None
-        notes = await async_fetch_release_notes(
-            async_get_clientsession(self.hass), str(self._data.get("update_version"))
+        notes = (
+            await async_fetch_release_notes(async_get_clientsession(self.hass), version)
+            if isinstance(version, str)
+            else None
         )
         return notes or _NO_UPDATE_DATA
 

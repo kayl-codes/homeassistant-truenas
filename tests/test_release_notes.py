@@ -73,9 +73,10 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def _session(text: str = _MARKDOWN) -> MagicMock:
+def _session(text: str = _MARKDOWN, content_length: object = None) -> MagicMock:
     response = MagicMock()
     response.text = AsyncMock(return_value=text)
+    response.content_length = content_length
     session = MagicMock()
     session.get.return_value.__aenter__ = AsyncMock(return_value=response)
     session.get.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -92,6 +93,8 @@ def _session(text: str = _MARKDOWN) -> MagicMock:
         ("25.10", "25.10"),
         ("26.0.0", "26"),
         ("26-BETA.1", "26"),
+        ("27.0.0-rc.1", "27"),
+        ("27.0.0-beta.1", "27"),
     ],
 )
 def test_release_notes_url(version: str, branch: str) -> None:
@@ -102,7 +105,8 @@ def test_release_notes_url(version: str, branch: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "version", ["25.04.2", "24.10", "25", "None", "", "27.0.0-MASTER-20261201"]
+    "version",
+    ["25.04.2", "24.10", "25", "None", "", "27.0.0-MASTER-20261201", "٢٧.0.1"],
 )
 def test_release_notes_url_without_documentation(version: str) -> None:
     assert release_notes_url(version) is None
@@ -331,6 +335,7 @@ async def test_fetch_refuses_an_oversized_page(
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte"),
             "'utf-8' codec can't decode byte 0xff in position 0: bad byte",
         ),
+        ("text", LookupError("unknown encoding: x-foo"), "unknown encoding: x-foo"),
     ],
 )
 async def test_fetch_error(
@@ -359,3 +364,97 @@ async def test_fetch_skips_undocumented_version() -> None:
 
     assert await async_fetch_release_notes(session, "25.04.2") is None
     session.get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("markdown", "expected"),
+    [
+        pytest.param(
+            _tab("Use `<div>` boxes.") + '<div data-tab-id="27.0.0">Other</div>',
+            "Use `` boxes.",
+            id="opener-in-code-span",
+        ),
+        pytest.param(
+            _tab("Closing `</div>` tag.\nMore text"),
+            "Closing `` tag.\nMore text",
+            id="closer-in-code-span",
+        ),
+        pytest.param(
+            _tab("Example:\n```html\n<div>\n```\nAfter."),
+            "Example:\n```html\n\n```\nAfter.",
+            id="opener-in-fence",
+        ),
+        pytest.param(
+            '{{< expand "27.0.1 Notable Changes" "v" >}}\n'
+            'Quote `{{< expand "x" "v" >}}` here.\n{{< /expand >}}\nTail.',
+            "Quote `` here.",
+            id="expand-in-code-span",
+        ),
+    ],
+)
+async def test_fetch_ignores_block_tags_quoted_as_code(
+    markdown: str, expected: str
+) -> None:
+    # The section is found and complete. The cleanup still drops the quoted tags
+    # themselves, as it does everywhere else; that is what ``expected`` shows.
+    notes = await async_fetch_release_notes(_session(markdown), "27.0.1")
+
+    assert notes == expected
+
+
+async def test_fetch_refuses_a_page_announced_as_too_large(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    session = _session(content_length=512 * 1024 + 1)
+
+    assert await async_fetch_release_notes(session, "27.0.1") is None
+    assert _warnings(caplog) == [
+        f"TrueNAS release notes page {_SOURCE} is too large (524289 bytes)"
+    ]
+    session.get.return_value.__aenter__.return_value.text.assert_not_awaited()
+
+
+async def test_fetch_does_not_stall_on_many_nested_blocks() -> None:
+    # Each nested block is scanned on its own; scanning from every opener to the
+    # end of the page would be quadratic in the number of blocks.
+    nested = '{{< expand "27.0.0 Notable Changes" "v" >}}x{{< /expand >}}' * 8000
+    started = time.perf_counter()
+
+    notes = await async_fetch_release_notes(_session(_tab(nested + "Own.")), "27.0.1")
+
+    assert notes == "Own."
+    assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("length", [512 * 1024, None, "999999", -1])
+async def test_fetch_reads_a_page_within_or_without_an_announced_size(
+    length: object,
+) -> None:
+    session = _session(content_length=length)
+
+    assert await async_fetch_release_notes(session, "27.0.1") is not None
+    session.get.return_value.__aenter__.return_value.text.assert_awaited_once()
+
+
+async def test_fetch_finds_a_lowercase_version_in_an_uppercase_tab() -> None:
+    markdown = _tab("RC notes.", "27.0.0-RC.1")
+
+    notes = await async_fetch_release_notes(_session(markdown), "27.0.0-rc.1")
+
+    assert notes == "RC notes."
+
+
+async def test_fetch_ignores_a_closer_quoted_inside_a_nested_block() -> None:
+    markdown = _tab(
+        '{{< expand "27.0.0 Notable Changes" "v" >}}\n'
+        "Old `{{< /expand >}}` still old.\n"
+        "{{< /expand >}}\nOwn."
+    )
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") == "Own."
+
+
+async def test_fetch_falls_back_when_a_fence_is_never_closed() -> None:
+    markdown = _tab("Intro\n```html\n<div>x") + _tab("Other", "27.0.0")
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") is None
