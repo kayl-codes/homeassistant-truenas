@@ -1479,3 +1479,16 @@ async def test_system_update_without_pending_update_has_no_notes() -> None:
 
     assert update.release_url is None
     assert await update.async_release_notes() is None
+
+
+async def test_system_update_without_a_version_neither_links_nor_fetches() -> None:
+    update = _make_system_update({"update_available": True, "update_version": None})
+    update.hass = MagicMock()
+
+    with patch(
+        "custom_components.truenas_ce.update.async_fetch_release_notes", AsyncMock()
+    ) as fetch:
+        assert update.release_url is None
+        assert await update.async_release_notes() == "No update data available."
+
+    fetch.assert_not_awaited()

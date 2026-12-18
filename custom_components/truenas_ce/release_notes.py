@@ -27,7 +27,10 @@ _TIMEOUT = ClientTimeout(total=10)
 _MAX_LENGTH = 512 * 1024
 
 # "27.0.1", "25.10.3.1", "27-RC.1"; anything else (nightlies) has no notes.
-_VERSION = re.compile(r"(\d{2})(?:\.(\d{1,2}))?(?:\.\d+)*(?:-(?:BETA|RC)(?:\.\d+)?)?")
+_VERSION = re.compile(
+    r"([0-9]{2})(?:\.([0-9]{1,2}))?(?:\.[0-9]+)*(?:-(?:BETA|RC)(?:\.[0-9]+)?)?",
+    re.IGNORECASE,
+)
 # From this major version on, a documentation branch is named after it alone.
 _FIRST_ANNUAL_MAJOR = 26
 # Older release lines have no such page.
@@ -45,8 +48,9 @@ _NESTED_NOTES = re.compile(
 # An unclosed comment or script hides the rest of the page, as in a browser. Code
 # is matched first (group 1) and kept: it may quote such an opener. HTML tags are
 # case-insensitive, a comment may end in "--!>" and an end tag may carry blanks.
+_CODE = r"```.*?```|`[^`\n]*`"
 _HIDDEN = re.compile(
-    r"(```.*?```|`[^`\n]*`)"
+    rf"({_CODE})"
     r"|<!--(?:.*?--!?>|.*)"
     r"|<script\b(?:.*?</script\b[^>]{0,200}>|.*)",
     re.DOTALL | re.IGNORECASE,
@@ -90,10 +94,16 @@ def _block(text: str, start: int, tag: re.Pattern[str]) -> tuple[str, int] | Non
     """Return the content of the block opened just before ``start`` and its end.
 
     ``tag`` matches both the opening and the closing tag, with the slash of the
-    latter as its first group. ``None`` if the block is never closed.
+    latter as its first group. A tag quoted as code does not count. ``None`` if
+    the block is never closed.
     """
+    # One pass that stops at the end of the block: code is consumed as a whole, so
+    # a tag inside it is never seen, and the cost does not depend on the rest.
+    scan = re.compile(rf"(?:{_CODE})|{tag.pattern}", re.DOTALL)
     depth = 1
-    for match in tag.finditer(text, start):
+    for match in scan.finditer(text, start):
+        if match[1] is None:
+            continue
         depth += -1 if match[1] else 1
         if not depth:
             return text[start : match.start()], match.end()
@@ -165,6 +175,15 @@ async def async_fetch_release_notes(session: ClientSession, version: str) -> str
     try:
         async with session.get(url, timeout=_TIMEOUT) as response:
             response.raise_for_status()
+            # The page is not downloaded at all when it announces too much.
+            length = response.content_length
+            if isinstance(length, int) and length > _MAX_LENGTH:
+                _LOGGER.warning(
+                    "TrueNAS release notes page %s is too large (%d bytes)",
+                    url,
+                    length,
+                )
+                return None
             markdown = await response.text()
     except (ClientError, TimeoutError, UnicodeDecodeError) as err:
         _LOGGER.warning(
