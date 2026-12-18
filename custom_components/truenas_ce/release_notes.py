@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from .api import SECRET_SCRUB_FILTER
+from .api import SECRET_SCRUB_FILTER, scrub_exception
 
 _LOGGER = getLogger(__name__)
 _LOGGER.addFilter(SECRET_SCRUB_FILTER)
@@ -23,6 +23,8 @@ _SOURCE_URL = (
 )
 _PAGE_URL = "https://www.truenas.com/docs/scale/{branch}/gettingstarted/versionnotes/"
 _TIMEOUT = ClientTimeout(total=10)
+# The largest page is about 110 000 characters; far bigger ones are not parsed.
+_MAX_LENGTH = 512 * 1024
 
 # "27.0.1", "25.10.3.1", "27-RC.1"; anything else (nightlies) has no notes.
 _VERSION = re.compile(r"(\d{2})(?:\.(\d{1,2}))?(?:\.\d+)*(?:-(?:BETA|RC)(?:\.\d+)?)?")
@@ -31,22 +33,28 @@ _FIRST_ANNUAL_MAJOR = 26
 # Older release lines have no such page.
 _FIRST_DOCUMENTED = (25, 10)
 
-_DIV_TAG = re.compile(r"<(/?)div\b[^>]*>")
-_EXPAND_TAG = re.compile(r"\{\{<\s*(/?)expand\b.*?>\}\}")
-_NESTED_NOTES = re.compile(r'\{\{<\s*expand\s+"[^"]*Notable Changes"[^>]*>\}\}')
+# The repetitions are bounded so that a broken page cannot stall the event loop.
+_DIV_TAG = re.compile(r"<(/?)div\b[^>]{0,500}>")
+_EXPAND_TAG = re.compile(r"\{\{<\s*(/?)expand\b[^\n]{0,200}?>\}\}")
+_NESTED_NOTES = re.compile(
+    r'\{\{<\s*expand\s+"([^"\n]{0,60}) Notable Changes"[^>\n]{0,100}>\}\}'
+)
 
-_HIDDEN = re.compile(r"<!--.*?-->|<script\b.*?</script>", re.DOTALL)
-_SHORTCODE_LINK = re.compile(r"\[([^\]]*)\]\(\s*\{\{.*?\}\}\s*\)")
-_SHORTCODE = re.compile(r"\{\{[<%].*?[%>]\}\}", re.DOTALL)
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_HTML_LINK = re.compile(r'<a\s[^>]*?href="([^"]*)"[^>]*>(.*?)</a>', re.DOTALL)
-_RELATIVE_LINK = re.compile(r"\]\(([#/][^)\s]*)\)")
+# An unclosed comment or script hides the rest of the page, as in a browser.
+_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<script\b.*?(?:</script>|\Z)", re.DOTALL)
+_SHORTCODE_LINK = re.compile(r"\[([^\]\n]{0,300})\]\(\s{0,5}\{\{.{0,300}?\}\}\s{0,5}\)")
+_SHORTCODE = re.compile(r"\{\{[<%].{0,500}?[%>]\}\}", re.DOTALL)
+_IMAGE = re.compile(r"!\[[^\]\n]{0,300}\]\([^)\n]{0,500}\)")
+_HTML_LINK = re.compile(
+    r'<a\s[^>]{0,500}?href="([^"]{0,500})"[^>]{0,500}>(.{0,500}?)</a>', re.DOTALL
+)
+_LINK = re.compile(r"\]\(([^)\s]{1,500})\)")
 # Only known tags: placeholders such as `<dataset>` in code must survive.
 _HTML_TAG = re.compile(
     r"</?(?:a|b|br|code|div|em|i|img|kbd|li|ol|p|span|strong|sub|sup|u|ul)"
-    r"(?:\s[^>]*)?/?>"
+    r"(?:\s[^>]{0,500})?/?>"
 )
-_HEADING_ID = re.compile(r"[ \t]*\{#[\w-]+\}")
+_HEADING_ID = re.compile(r"[ \t]{0,5}\{#[\w-]{1,100}\}")
 _BLANK_LINES = re.compile(r"\n{3,}")
 
 
@@ -83,39 +91,57 @@ def _block(text: str, start: int, tag: re.Pattern[str]) -> tuple[str, int] | Non
     return None
 
 
-def _drop_nested_notes(section: str) -> str:
-    """Remove the collapsed notes of other releases nested in ``section``."""
-    while opener := _NESTED_NOTES.search(section):
+def _drop_nested_notes(section: str, version: str) -> str | None:
+    """Remove the collapsed notes of other releases nested in ``section``.
+
+    ``None`` if one of them is never closed: where it ends is unknown then.
+    """
+    position = 0
+    while opener := _NESTED_NOTES.search(section, position):
+        if opener[1].casefold() == version.casefold():
+            position = opener.end()
+            continue
         if (block := _block(section, opener.end(), _EXPAND_TAG)) is None:
-            break
+            return None
         section = section[: opener.start()] + section[block[1] :]
+        position = opener.start()
     return section
 
 
 def _find_section(markdown: str, version: str) -> str | None:
     """Return the notes of ``version``: its own tab, or a collapsed block."""
+    markdown = _HIDDEN.sub("", markdown)
     escaped = re.escape(version)
     for pattern, tag in (
-        (rf'<div\s+data-tab-id="{escaped}"[^>]*>', _DIV_TAG),
-        (rf'\{{\{{<\s*expand\s+"{escaped} Notable Changes"[^>]*>\}}\}}', _EXPAND_TAG),
+        (rf'<div\s+data-tab-id="{escaped}"[^>]{{0,500}}>', _DIV_TAG),
+        (
+            rf'\{{\{{<\s*expand\s+"{escaped} Notable Changes"[^>\n]{{0,100}}>\}}\}}',
+            _EXPAND_TAG,
+        ),
     ):
-        if (opener := re.search(pattern, markdown)) and (
+        # The documentation writes "beta" in either case.
+        if (opener := re.search(pattern, markdown, re.IGNORECASE)) and (
             block := _block(markdown, opener.end(), tag)
         ):
-            return _drop_nested_notes(block[0])
+            return _drop_nested_notes(block[0], version)
     return None
+
+
+def _absolute(page: str, target: str) -> str:
+    """Resolve ``target`` against ``page``; a malformed one is kept as it is."""
+    try:
+        return urljoin(page, target)
+    except ValueError:
+        return target
 
 
 def _to_markdown(section: str, page: str) -> str:
     """Strip the site generator's markup and make relative links absolute."""
-    text = _HIDDEN.sub("", section)
-    text = _SHORTCODE_LINK.sub(r"\1", text)
+    text = _SHORTCODE_LINK.sub(r"\1", section)
     text = _SHORTCODE.sub("", text)
     text = _IMAGE.sub("", text)
-    text = _HTML_LINK.sub(
-        lambda match: f"[{match[2]}]({urljoin(page, match[1])})", text
-    )
-    text = _RELATIVE_LINK.sub(lambda match: f"]({urljoin(page, match[1])})", text)
+    text = _HTML_LINK.sub(r"[\2](\1)", text)
+    text = _LINK.sub(lambda match: f"]({_absolute(page, match[1])})", text)
     text = _HTML_TAG.sub("", text)
     text = _HEADING_ID.sub("", text)
     return _BLANK_LINES.sub("\n\n", text).strip()
@@ -136,7 +162,14 @@ async def async_fetch_release_notes(session: ClientSession, version: str) -> str
             "Could not fetch the TrueNAS %s release notes from %s: %s",
             version,
             url,
-            err or type(err).__name__,
+            scrub_exception(err) if str(err) else type(err).__name__,
+        )
+        return None
+    if len(markdown) > _MAX_LENGTH:
+        _LOGGER.warning(
+            "TrueNAS release notes page %s is too large (%d characters)",
+            url,
+            len(markdown),
         )
         return None
     section = _find_section(markdown, version)

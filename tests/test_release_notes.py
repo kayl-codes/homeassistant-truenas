@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -56,11 +57,23 @@ Second, continued.
 """
 
 _PAGE = "https://www.truenas.com/docs/scale/27/gettingstarted/versionnotes/"
+_SOURCE = (
+    "https://raw.githubusercontent.com/truenas/documentation/27"
+    "/content/GettingStarted/VersionNotes.md"
+)
+_LOGGER_NAME = "custom_components.truenas_ce.release_notes"
 
 
-def _session(text: str = _MARKDOWN, error: Exception | None = None) -> MagicMock:
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == _LOGGER_NAME and record.levelno == logging.WARNING
+    ]
+
+
+def _session(text: str = _MARKDOWN) -> MagicMock:
     response = MagicMock()
-    response.raise_for_status = MagicMock(side_effect=error)
     response.text = AsyncMock(return_value=text)
     session = MagicMock()
     session.get.return_value.__aenter__ = AsyncMock(return_value=response)
@@ -75,6 +88,9 @@ def _session(text: str = _MARKDOWN, error: Exception | None = None) -> MagicMock
         ("27-RC.1", "27"),
         ("25.10.3.1", "25.10"),
         ("25.10-BETA.1", "25.10"),
+        ("25.10", "25.10"),
+        ("26.0.0", "26"),
+        ("26-BETA.1", "26"),
     ],
 )
 def test_release_notes_url(version: str, branch: str) -> None:
@@ -129,25 +145,128 @@ async def test_fetch_reads_collapsed_blocks(version: str, expected: str) -> None
     assert await async_fetch_release_notes(_session(), version) == expected
 
 
+def _tab(body: str, version: str = "27.0.1") -> str:
+    return f'<div data-tab-id="{version}">\n{body}\n</div>\n'
+
+
+async def test_fetch_cleans_the_markup_exactly() -> None:
+    body = """
+<!--
+a comment with a </div> in it
+-->
+<script>
+alert("x")
+</script>
+
+
+
+### Fixes {#fixes}
+Line<br />
+{{< expand "Details" "v" >}}Kept.{{< /expand >}}
+[SMB](ManageSMBShares#auditing), [site](https://example.org/a),
+[broken](//[abc)
+"""
+
+    assert await async_fetch_release_notes(_session(_tab(body)), "27.0.1") == (
+        "### Fixes\nLine\nKept.\n"
+        f"[SMB]({_PAGE}ManageSMBShares#auditing), [site](https://example.org/a),\n"
+        "[broken](//[abc)"
+    )
+
+
+async def test_fetch_keeps_the_collapsed_block_of_the_version_itself() -> None:
+    body = 'Date.\n{{< expand "27.0.1 Notable Changes" "v" >}}\nFixed.\n{{< /expand >}}'
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes == "Date.\n\nFixed."
+
+
+async def test_fetch_prefers_the_tab_over_a_collapsed_block() -> None:
+    markdown = (
+        '{{< expand "27.0.1 Notable Changes" "v" >}}Block.{{< /expand >}}\n'
+        + _tab("Tab.")
+    )
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") == "Tab."
+
+
+@pytest.mark.parametrize(
+    ("version", "markdown"),
+    [
+        ("27-RC.1", _MARKDOWN),
+        ("26.0.0-BETA.1", _tab("Candidate notes.", "26.0.0-beta.1")),
+    ],
+)
+async def test_fetch_prereleases(version: str, markdown: str) -> None:
+    notes = await async_fetch_release_notes(_session(markdown), version)
+
+    assert notes == "Candidate notes."
+
+
 @pytest.mark.parametrize(
     "markdown",
     [
         "",
         '<div data-tab-id="27.0.1">never closed',
-        '<div data-tab-id="27.0.1">\n<!-- empty -->\n</div>',
+        _tab("<!-- empty -->"),
+        _tab('Date.\n{{< expand "27.0.0 Notable Changes" "v" >}}\nOld.'),
+        "<!-- never closed\n" + _tab("Hidden."),
     ],
 )
 async def test_fetch_without_usable_section(
     markdown: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert await async_fetch_release_notes(_session(markdown), "27.0.1") is None
-    assert "No release notes for TrueNAS 27.0.1 found" in caplog.text
+    assert _warnings(caplog) == [
+        f"No release notes for TrueNAS 27.0.1 found in {_SOURCE}"
+    ]
 
 
-@pytest.mark.parametrize("error", [ClientError("404"), TimeoutError()])
-async def test_fetch_error(error: Exception, caplog: pytest.LogCaptureFixture) -> None:
-    assert await async_fetch_release_notes(_session(error=error), "27.0.1") is None
-    assert "Could not fetch the TrueNAS 27.0.1 release notes" in caplog.text
+async def test_fetch_refuses_an_oversized_page(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    markdown = _tab("Notes.") + " " * 512 * 1024
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") is None
+    assert _warnings(caplog) == [
+        f"TrueNAS release notes page {_SOURCE} is too large "
+        f"({len(markdown)} characters)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stage", "error", "reason"),
+    [
+        ("connect", ClientError("refused"), "refused"),
+        ("status", ClientError("404"), "404"),
+        ("status", TimeoutError(), "TimeoutError"),
+        (
+            "text",
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte"),
+            "'utf-8' codec can't decode byte 0xff in position 0: bad byte",
+        ),
+    ],
+)
+async def test_fetch_error(
+    stage: str,
+    error: Exception,
+    reason: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    session = _session()
+    response = session.get.return_value.__aenter__.return_value
+    if stage == "connect":
+        session.get.return_value.__aenter__.side_effect = error
+    elif stage == "status":
+        response.raise_for_status.side_effect = error
+    else:
+        response.text.side_effect = error
+
+    assert await async_fetch_release_notes(session, "27.0.1") is None
+    assert _warnings(caplog) == [
+        f"Could not fetch the TrueNAS 27.0.1 release notes from {_SOURCE}: {reason}"
+    ]
 
 
 async def test_fetch_skips_undocumented_version() -> None:
