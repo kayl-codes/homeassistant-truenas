@@ -52,7 +52,7 @@ Monitor and control your TrueNAS device from Home Assistant.
  * Create a Dataset Snapshot
  * Lock / unlock encrypted Datasets and store passphrases for automated unlock
  * **Refresh coordinator data on demand** (System Refresh action)
- * Update Sensor, including **live progress**, optional host-path snapshots, and automatic recovery when an app update fails
+ * Update Sensor for TrueNAS (with **release notes**) and apps, including **live progress**, optional host-path snapshots, and automatic recovery when an app update fails
  * Reboot and Shutdown TrueNAS system
  * Configurable poll interval, data unit, behaviour and per-group sensor toggles (Options)
 
@@ -388,6 +388,18 @@ available only while such leftovers exist. Deleting cannot be undone.
 
 While [Spook](https://github.com/frenck/spook) is loaded, the integration does not raise this
 Repairs issue, because Spook offers its own repair for it. The button keeps working.
+
+## System Update
+The **Update** entity of the TrueNAS system shows the installed version and the version TrueNAS
+offers. Starting the update installs the latest available version, reports the live progress and
+reboots TrueNAS afterwards.
+
+The update dialog also shows the **release notes** of the pending version. They are read from the
+official TrueNAS documentation (the `truenas/documentation` repository on GitHub) only when the
+dialog is opened, and the entity links to the matching section of the version notes page. This
+works for TrueNAS 25.10 and later. If the notes cannot be fetched or there is none for the
+version (older releases, nightlies), the dialog shows "No update data available." and the reason
+is written to the log. Home Assistant needs internet access for this.
 
 ## Reboot and Shutdown
 Reboot or shut down a TrueNAS system.

@@ -14,6 +14,16 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Added
+- **Release notes for TrueNAS system updates.** When TrueNAS offers a new version, the system
+  **Update** entity now shows its release notes in the update dialog, taken from the official
+  TrueNAS documentation (the `truenas/documentation` repository on GitHub) when the dialog is
+  opened, with the links made absolute. The entity also links to the matching section of the
+  version notes page. If the notes cannot be fetched, the dialog shows "No update data
+  available." and the reason is logged. Versions without a documentation page (older than
+  25.10, nightlies) get that text as well. Checked against the 25.10 and 27 documentation
+  pages; not yet verified on a real update dialog with a pending TrueNAS update. (#276, #277)
+
 ### Fixed
 - **Two Repairs entries for the same orphaned statistics with Spook.**
   [Spook](https://github.com/frenck/spook) offers its own repair for recorder statistics without
