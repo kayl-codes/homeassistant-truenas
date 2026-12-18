@@ -14,6 +14,8 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+## [2.15.0] — System Update Release Notes & Repair Cleanups
+
 ### Added
 - **Release notes for TrueNAS system updates.** When TrueNAS offers a new version, the system
   **Update** entity now shows its release notes in the update dialog, taken from the official
