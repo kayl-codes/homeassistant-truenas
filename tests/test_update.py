@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from _fakes import make_coordinator
+from homeassistant.components.update import UpdateEntityFeature
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.truenas_ce.update import (
@@ -1439,3 +1440,80 @@ async def test_app_update_async_release_notes_fetches_again_on_every_call() -> N
     assert await update.async_release_notes() == "first"
     assert await update.async_release_notes() == "second"
     assert update.coordinator.api.query.await_count == 2
+
+
+_PENDING = {"update_available": True, "update_version": "27.0.1"}
+
+
+@pytest.mark.parametrize(
+    ("fetched", "expected"),
+    [("Notes.", "Notes."), (None, "No update data available.")],
+)
+async def test_system_update_release_notes(fetched: str | None, expected: str) -> None:
+    update = _make_system_update(_PENDING)
+    update.hass = MagicMock()
+    module = "custom_components.truenas_ce.update"
+
+    with (
+        patch(f"{module}.async_get_clientsession") as get_session,
+        patch(
+            f"{module}.async_fetch_release_notes", AsyncMock(return_value=fetched)
+        ) as fetch,
+    ):
+        assert await update.async_release_notes() == expected
+
+    fetch.assert_awaited_once_with(get_session.return_value, "27.0.1")
+
+
+def test_system_update_offers_release_notes_and_link() -> None:
+    update = _make_system_update(_PENDING)
+
+    assert update.supported_features & UpdateEntityFeature.RELEASE_NOTES
+    assert update.release_url == (
+        "https://www.truenas.com/docs/scale/27/gettingstarted/versionnotes/#27.0.1"
+    )
+
+
+async def test_system_update_without_pending_update_has_no_notes() -> None:
+    update = _make_system_update({"update_available": False, "version": "27.0.0"})
+
+    assert update.release_url is None
+    assert await update.async_release_notes() is None
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"update_available": True, "update_version": None},
+        {"update_available": True, "update_version": 27},
+        {"update_available": True, "update_version": {"a": 1}},
+    ],
+)
+async def test_system_update_without_a_version_neither_links_nor_fetches(
+    data: dict,
+) -> None:
+    update = _make_system_update(data)
+    update.hass = MagicMock()
+
+    with patch(
+        "custom_components.truenas_ce.update.async_fetch_release_notes", AsyncMock()
+    ) as fetch:
+        assert update.release_url is None
+        assert await update.async_release_notes() == "No update data available."
+
+    fetch.assert_not_awaited()
+
+
+async def test_system_update_without_pending_update_does_not_fetch() -> None:
+    update = _make_system_update(
+        {"update_available": False, "update_version": "27.0.1"}
+    )
+    update.hass = MagicMock()
+
+    with patch(
+        "custom_components.truenas_ce.update.async_fetch_release_notes", AsyncMock()
+    ) as fetch:
+        assert update.release_url is None
+        assert await update.async_release_notes() is None
+
+    fetch.assert_not_awaited()
