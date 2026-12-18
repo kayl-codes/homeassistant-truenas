@@ -73,7 +73,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def _session(text: str = _MARKDOWN, content_length: int | None = None) -> MagicMock:
+def _session(text: str = _MARKDOWN, content_length: object = None) -> MagicMock:
     response = MagicMock()
     response.text = AsyncMock(return_value=text)
     response.content_length = content_length
@@ -94,6 +94,7 @@ def _session(text: str = _MARKDOWN, content_length: int | None = None) -> MagicM
         ("26.0.0", "26"),
         ("26-BETA.1", "26"),
         ("27.0.0-rc.1", "27"),
+        ("27.0.0-beta.1", "27"),
     ],
 )
 def test_release_notes_url(version: str, branch: str) -> None:
@@ -334,6 +335,7 @@ async def test_fetch_refuses_an_oversized_page(
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte"),
             "'utf-8' codec can't decode byte 0xff in position 0: bad byte",
         ),
+        ("text", LookupError("unknown encoding: x-foo"), "unknown encoding: x-foo"),
     ],
 )
 async def test_fetch_error(
@@ -422,3 +424,37 @@ async def test_fetch_does_not_stall_on_many_nested_blocks() -> None:
 
     assert notes == "Own."
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("length", [512 * 1024, None, "999999", -1])
+async def test_fetch_reads_a_page_within_or_without_an_announced_size(
+    length: object,
+) -> None:
+    session = _session(content_length=length)
+
+    assert await async_fetch_release_notes(session, "27.0.1") is not None
+    session.get.return_value.__aenter__.return_value.text.assert_awaited_once()
+
+
+async def test_fetch_finds_a_lowercase_version_in_an_uppercase_tab() -> None:
+    markdown = _tab("RC notes.", "27.0.0-RC.1")
+
+    notes = await async_fetch_release_notes(_session(markdown), "27.0.0-rc.1")
+
+    assert notes == "RC notes."
+
+
+async def test_fetch_ignores_a_closer_quoted_inside_a_nested_block() -> None:
+    markdown = _tab(
+        '{{< expand "27.0.0 Notable Changes" "v" >}}\n'
+        "Old `{{< /expand >}}` still old.\n"
+        "{{< /expand >}}\nOwn."
+    )
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") == "Own."
+
+
+async def test_fetch_falls_back_when_a_fence_is_never_closed() -> None:
+    markdown = _tab("Intro\n```html\n<div>x") + _tab("Other", "27.0.0")
+
+    assert await async_fetch_release_notes(_session(markdown), "27.0.1") is None

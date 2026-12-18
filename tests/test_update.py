@@ -1481,8 +1481,18 @@ async def test_system_update_without_pending_update_has_no_notes() -> None:
     assert await update.async_release_notes() is None
 
 
-async def test_system_update_without_a_version_neither_links_nor_fetches() -> None:
-    update = _make_system_update({"update_available": True, "update_version": None})
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"update_available": True, "update_version": None},
+        {"update_available": True, "update_version": 27},
+        {"update_available": True, "update_version": {"a": 1}},
+    ],
+)
+async def test_system_update_without_a_version_neither_links_nor_fetches(
+    data: dict,
+) -> None:
+    update = _make_system_update(data)
     update.hass = MagicMock()
 
     with patch(
@@ -1490,5 +1500,20 @@ async def test_system_update_without_a_version_neither_links_nor_fetches() -> No
     ) as fetch:
         assert update.release_url is None
         assert await update.async_release_notes() == "No update data available."
+
+    fetch.assert_not_awaited()
+
+
+async def test_system_update_without_pending_update_does_not_fetch() -> None:
+    update = _make_system_update(
+        {"update_available": False, "update_version": "27.0.1"}
+    )
+    update.hass = MagicMock()
+
+    with patch(
+        "custom_components.truenas_ce.update.async_fetch_release_notes", AsyncMock()
+    ) as fetch:
+        assert update.release_url is None
+        assert await update.async_release_notes() is None
 
     fetch.assert_not_awaited()

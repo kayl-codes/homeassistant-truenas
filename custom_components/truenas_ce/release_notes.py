@@ -175,7 +175,8 @@ async def async_fetch_release_notes(session: ClientSession, version: str) -> str
     try:
         async with session.get(url, timeout=_TIMEOUT) as response:
             response.raise_for_status()
-            # The page is not downloaded at all when it announces too much.
+            # A page that announces too much is not read. Without a length (chunked
+            # transfer) only the check on the decoded text below applies.
             length = response.content_length
             if isinstance(length, int) and length > _MAX_LENGTH:
                 _LOGGER.warning(
@@ -185,7 +186,7 @@ async def async_fetch_release_notes(session: ClientSession, version: str) -> str
                 )
                 return None
             markdown = await response.text()
-    except (ClientError, TimeoutError, UnicodeDecodeError) as err:
+    except (ClientError, TimeoutError, UnicodeDecodeError, LookupError) as err:
         _LOGGER.warning(
             "Could not fetch the TrueNAS %s release notes from %s: %s",
             version,
