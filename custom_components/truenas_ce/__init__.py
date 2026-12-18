@@ -60,6 +60,7 @@ from .coordinator import (
     TrueNASCoordinator,
     clear_persisted_connection_failing,
     get_truenas_coordinator,
+    migration_rollback_issue_id,
     statistics_issue_id,
     username_issue_id,
 )
@@ -894,11 +895,15 @@ async def async_remove_entry(  # NOSONAR
 ) -> None:
     """Withdraw the entry's Repairs issues that nothing else would clear.
 
-    Home Assistant before 2026.11 does not tie issues to their config entry.
-    Both issues are raised by the coordinator while the entry is loaded. The
-    entry is unloaded here; a refresh that was still running finds the entry
-    gone and no longer raises the statistics issue.
+    Home Assistant before 2026.11 does not tie issues to their config entry,
+    and the rollback issue is not tied to it on any version. The entry is
+    unloaded here; a refresh that was still running finds the entry gone and no
+    longer raises the statistics issue.
+
+    The orphaned legacy entry issue stays on purpose: it names the old entry
+    itself, so its repair still works once this entry is gone.
     """
     entry_id = config_entry.entry_id
     ir.async_delete_issue(hass, DOMAIN, username_issue_id(entry_id))
     ir.async_delete_issue(hass, DOMAIN, statistics_issue_id(entry_id))
+    ir.async_delete_issue(hass, DOMAIN, migration_rollback_issue_id(entry_id))
