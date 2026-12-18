@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -240,6 +241,29 @@ async def test_fetch_drops_hidden_markup_in_any_form(hidden: str) -> None:
     notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
 
     assert notes == "Before.\n\nAfter."
+
+
+async def test_fetch_does_not_stall_on_many_unterminated_end_tags() -> None:
+    # Each "</script " is a failed end-tag candidate; unbounded, every one of them
+    # scanned to the end of the page (quadratic, about 7 s for 512 KiB).
+    # No ">" anywhere: a wrapping tab would end the first candidate at its "</div>".
+    markdown = "<script>" + "</script " * 50000
+    started = time.perf_counter()
+
+    notes = await async_fetch_release_notes(_session(markdown), "27.0.1")
+
+    assert notes is None
+    assert time.perf_counter() - started < 2
+
+
+async def test_fetch_hides_the_rest_after_an_overlong_end_tag() -> None:
+    # An end tag with more than 200 characters before its ">" is not recognised;
+    # like an unclosed script, it hides the rest of the page.
+    body = f"Before.\n<script>x</script {'y' * 250}>\nAfter."
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes is None
 
 
 async def test_fetch_prefers_the_tab_over_a_collapsed_block() -> None:

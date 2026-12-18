@@ -48,7 +48,7 @@ _NESTED_NOTES = re.compile(
 _HIDDEN = re.compile(
     r"(```.*?```|`[^`\n]*`)"
     r"|<!--(?:.*?--!?>|.*)"
-    r"|<script\b(?:.*?</script\b[^>]*>|.*)",
+    r"|<script\b(?:.*?</script\b[^>]{0,200}>|.*)",
     re.DOTALL | re.IGNORECASE,
 )
 _SHORTCODE_LINK = re.compile(r"\[([^\]\n]{0,300})\]\(\s{0,5}\{\{.{0,300}?\}\}\s{0,5}\)")
