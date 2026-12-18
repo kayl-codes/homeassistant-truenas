@@ -28,8 +28,8 @@ _MAX_LENGTH = 512 * 1024
 
 # "27.0.1", "25.10.3.1", "27-RC.1"; anything else (nightlies) has no notes.
 _VERSION = re.compile(
-    r"([0-9]{2})(?:\.([0-9]{1,2}))?(?:\.[0-9]+)*(?:-(?:BETA|RC)(?:\.[0-9]+)?)?",
-    re.IGNORECASE,
+    r"(\d{2})(?:\.(\d{1,2}))?(?:\.\d+)*(?:-(?:BETA|RC)(?:\.\d+)?)?",
+    re.IGNORECASE | re.ASCII,
 )
 # From this major version on, a documentation branch is named after it alone.
 _FIRST_ANNUAL_MAJOR = 26
