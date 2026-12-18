@@ -42,8 +42,12 @@ _NESTED_NOTES = re.compile(
     re.IGNORECASE,
 )
 
-# An unclosed comment or script hides the rest of the page, as in a browser.
-_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<script\b.*?(?:</script>|\Z)", re.DOTALL)
+# An unclosed comment or script hides the rest of the page, as in a browser. Code
+# is matched first (group 1) and kept: it may quote such an opener.
+_HIDDEN = re.compile(
+    r"(```.*?```|`[^`\n]*`)|<!--.*?(?:-->|\Z)|<script\b.*?(?:</script>|\Z)",
+    re.DOTALL,
+)
 _SHORTCODE_LINK = re.compile(r"\[([^\]\n]{0,300})\]\(\s{0,5}\{\{.{0,300}?\}\}\s{0,5}\)")
 _SHORTCODE = re.compile(r"\{\{[<%].{0,500}?[%>]\}\}", re.DOTALL)
 _IMAGE = re.compile(r"!\[[^\]\n]{0,300}\]\([^)\n]{0,500}\)")
@@ -112,7 +116,7 @@ def _drop_nested_notes(section: str, version: str) -> str | None:
 
 def _find_section(markdown: str, version: str) -> str | None:
     """Return the notes of ``version``: its own tab, or a collapsed block."""
-    markdown = _HIDDEN.sub("", markdown)
+    markdown = _HIDDEN.sub(lambda match: match[1] or "", markdown)
     escaped = re.escape(version)
     for pattern, tag in (
         (rf'<div\s+data-tab-id="{escaped}"[^>]{{0,500}}>', _DIV_TAG),

@@ -205,6 +205,14 @@ async def test_fetch_counts_an_overlong_opening_tag() -> None:
     assert notes.endswith("After.")
 
 
+async def test_fetch_keeps_openers_quoted_as_code() -> None:
+    body = "Fixes `<script>` and `<!--` injection:\n```\n<!--\n```\nDone."
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes == body
+
+
 async def test_fetch_prefers_the_tab_over_a_collapsed_block() -> None:
     markdown = (
         '{{< expand "27.0.1 Notable Changes" "v" >}}Block.{{< /expand >}}\n'
