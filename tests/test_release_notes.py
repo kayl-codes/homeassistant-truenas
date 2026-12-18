@@ -182,6 +182,29 @@ async def test_fetch_keeps_the_collapsed_block_of_the_version_itself() -> None:
     assert notes == "Date.\n\nFixed."
 
 
+async def test_fetch_keeps_its_own_collapsed_block_in_either_case() -> None:
+    version = "26.0.0-BETA.1"
+    body = '{{< expand "26.0.0-beta.1 Notable changes" "v" >}}Fixed.{{< /expand >}}'
+    session = _session(_tab(body, "26.0.0-beta.1"))
+
+    assert await async_fetch_release_notes(session, version) == "Fixed."
+
+
+async def test_fetch_drops_other_notes_in_either_case() -> None:
+    body = 'Date.\n{{< expand "27-rc.1 notable changes" "v" >}}Old.{{< /expand >}}'
+
+    assert await async_fetch_release_notes(_session(_tab(body)), "27.0.1") == "Date."
+
+
+async def test_fetch_counts_an_overlong_opening_tag() -> None:
+    body = f'<div class="{"x" * 600}">Box.</div>\nAfter.'
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes is not None
+    assert notes.endswith("After.")
+
+
 async def test_fetch_prefers_the_tab_over_a_collapsed_block() -> None:
     markdown = (
         '{{< expand "27.0.1 Notable Changes" "v" >}}Block.{{< /expand >}}\n'
@@ -212,6 +235,7 @@ async def test_fetch_prereleases(version: str, markdown: str) -> None:
         _tab("<!-- empty -->"),
         _tab('Date.\n{{< expand "27.0.0 Notable Changes" "v" >}}\nOld.'),
         "<!-- never closed\n" + _tab("Hidden."),
+        "<script>\n" + _tab("Hidden."),
     ],
 )
 async def test_fetch_without_usable_section(

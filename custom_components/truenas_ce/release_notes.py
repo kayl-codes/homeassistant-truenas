@@ -34,10 +34,12 @@ _FIRST_ANNUAL_MAJOR = 26
 _FIRST_DOCUMENTED = (25, 10)
 
 # The repetitions are bounded so that a broken page cannot stall the event loop.
-_DIV_TAG = re.compile(r"<(/?)div\b[^>]{0,500}>")
-_EXPAND_TAG = re.compile(r"\{\{<\s*(/?)expand\b[^\n]{0,200}?>\}\}")
+# The tail of a tag is optional: an over-long opener must still be counted.
+_DIV_TAG = re.compile(r"<(/?)div\b(?:[^<>]{0,500}>)?")
+_EXPAND_TAG = re.compile(r"\{\{<\s*(/?)expand\b(?:[^\n]{0,200}?>\}\})?")
 _NESTED_NOTES = re.compile(
-    r'\{\{<\s*expand\s+"([^"\n]{0,60}) Notable Changes"[^>\n]{0,100}>\}\}'
+    r'\{\{<\s*expand\s+"([^"\n]{0,60}) Notable Changes"[^>\n]{0,100}>\}\}',
+    re.IGNORECASE,
 )
 
 # An unclosed comment or script hides the rest of the page, as in a browser.
