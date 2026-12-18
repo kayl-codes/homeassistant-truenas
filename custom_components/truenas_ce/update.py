@@ -19,6 +19,7 @@ from homeassistant.components.update import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SECRET_SCRUB_FILTER
@@ -31,6 +32,7 @@ from .const import (
 )
 from .coordinator import TrueNASCoordinator
 from .entity import TrueNASEntity, async_add_entities
+from .release_notes import async_fetch_release_notes, release_notes_url
 from .update_types import (  # noqa: F401
     SENSOR_SERVICES,
     SENSOR_TYPES,
@@ -43,6 +45,7 @@ DEVICE_UPDATE = "device_update"
 
 _APP_RUNNING = "RUNNING"
 _UNKNOWN_ERROR = "unknown error"
+_NO_UPDATE_DATA = "No update data available."
 _TRACEBACK_MARKER = "Traceback (most recent call last):"
 _EXCEPTION_SUFFIXES = ("Error", "Exception")
 _UPDATE_FAILED_NOTIFY_PREFIX = "truenas_ce_app_update_failed"
@@ -257,6 +260,7 @@ class TrueNASUpdate(TrueNASEntity, UpdateEntity):
 
         self._attr_supported_features = UpdateEntityFeature.INSTALL
         self._attr_supported_features |= UpdateEntityFeature.PROGRESS
+        self._attr_supported_features |= UpdateEntityFeature.RELEASE_NOTES
         self._attr_title = self.entity_description.title
 
     @property
@@ -268,6 +272,26 @@ class TrueNASUpdate(TrueNASEntity, UpdateEntity):
     def latest_version(self) -> str | None:
         """Latest version available for install."""
         return self._data.get("update_version")
+
+    @property
+    def release_url(self) -> str | None:
+        """Link to the release notes of the pending version."""
+        if not self._data.get("update_available"):
+            return None
+        return release_notes_url(str(self._data.get("update_version")))
+
+    async def async_release_notes(self) -> str | None:
+        """Return the TrueNAS release notes of the pending version.
+
+        Fetched from the TrueNAS documentation only when the update dialog is
+        opened. ``None`` if no update is pending.
+        """
+        if not self._data.get("update_available"):
+            return None
+        notes = await async_fetch_release_notes(
+            async_get_clientsession(self.hass), str(self._data.get("update_version"))
+        )
+        return notes or _NO_UPDATE_DATA
 
     async def options_updated(self) -> None:
         """No action needed."""
