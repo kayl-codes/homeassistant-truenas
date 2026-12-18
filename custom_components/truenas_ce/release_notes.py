@@ -43,10 +43,13 @@ _NESTED_NOTES = re.compile(
 )
 
 # An unclosed comment or script hides the rest of the page, as in a browser. Code
-# is matched first (group 1) and kept: it may quote such an opener.
+# is matched first (group 1) and kept: it may quote such an opener. HTML tags are
+# case-insensitive, a comment may end in "--!>" and an end tag may carry blanks.
 _HIDDEN = re.compile(
-    r"(```.*?```|`[^`\n]*`)|<!--.*?(?:-->|\Z)|<script\b.*?(?:</script>|\Z)",
-    re.DOTALL,
+    r"(```.*?```|`[^`\n]*`)"
+    r"|<!--(?:.*?--!?>|.*)"
+    r"|<script\b(?:.*?</script\b[^>]*>|.*)",
+    re.DOTALL | re.IGNORECASE,
 )
 _SHORTCODE_LINK = re.compile(r"\[([^\]\n]{0,300})\]\(\s{0,5}\{\{.{0,300}?\}\}\s{0,5}\)")
 _SHORTCODE = re.compile(r"\{\{[<%].{0,500}?[%>]\}\}", re.DOTALL)

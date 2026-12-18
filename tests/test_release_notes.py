@@ -205,12 +205,41 @@ async def test_fetch_counts_an_overlong_opening_tag() -> None:
     assert notes.endswith("After.")
 
 
+async def test_fetch_removes_scripts_and_comments_in_any_spelling() -> None:
+    body = (
+        "Start.\n<SCRIPT>alert(1)</SCRIPT >\n<!-- hidden --!>\n"
+        "<Script\ntype='x'>\nalert(2)\n</script\t>\nEnd."
+    )
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes == "Start.\n\nEnd."
+
+
 async def test_fetch_keeps_openers_quoted_as_code() -> None:
     body = "Fixes `<script>` and `<!--` injection:\n```\n<!--\n```\nDone."
 
     notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
 
     assert notes == body
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "<SCRIPT>alert(1)</SCRIPT>",
+        "<script>alert(1)</script >",
+        "<Script type='x'>alert(1)</sCrIpT\n>",
+        "<!-- a comment --!>",
+        "<!-- a </div> comment -->",
+    ],
+)
+async def test_fetch_drops_hidden_markup_in_any_form(hidden: str) -> None:
+    body = f"Before.\n{hidden}\nAfter."
+
+    notes = await async_fetch_release_notes(_session(_tab(body)), "27.0.1")
+
+    assert notes == "Before.\n\nAfter."
 
 
 async def test_fetch_prefers_the_tab_over_a_collapsed_block() -> None:
