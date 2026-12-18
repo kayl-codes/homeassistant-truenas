@@ -24,10 +24,6 @@
 > migrated automatically** (one-click config takeover, with a Repairs-based rollback
 > while the old integration is still installed). Full guide:
 > **[docs/migration.md](docs/migration.md)**.
->
-> ⭐ The repository was **re-created** as a standalone (non-fork) project. If you
-> starred the old repo, please **re-star this one** — old stars stay on the legacy
-> repository and don't carry over.
 
 Monitor and control your TrueNAS device from Home Assistant.
  * **Live push updates** (event-driven) for Alerts, Services, Pools, Cloudsync, Replication,
@@ -399,7 +395,8 @@ official TrueNAS documentation (the `truenas/documentation` repository on GitHub
 dialog is opened, and the entity links to the matching section of the version notes page. This
 works for TrueNAS 25.10 and later. If the notes cannot be fetched or there is none for the
 version (older releases, nightlies), the dialog shows "No update data available." and the reason
-is written to the log. Home Assistant needs internet access for this.
+is written to the log. Home Assistant needs internet access for this: without it, no additional
+information about the update can be retrieved.
 
 ## Reboot and Shutdown
 Reboot or shut down a TrueNAS system.
