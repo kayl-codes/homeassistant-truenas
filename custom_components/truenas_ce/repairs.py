@@ -29,7 +29,11 @@ from .const import (
     MIGRATION_LEGACY_ENTRY_ID,
     MIGRATION_RECORDS,
 )
-from .coordinator import get_truenas_coordinator, statistics_issue_id
+from .coordinator import (
+    get_truenas_coordinator,
+    migration_rollback_issue_id,
+    statistics_issue_id,
+)
 from .helper import async_legacy_code_installed
 from .migration import async_rollback_to_legacy
 
@@ -189,7 +193,7 @@ class MigrationRollbackRepairFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Hand the adopted entities (and history) back to the legacy entry."""
-        issue_id = f"{ISSUE_MIGRATION_ROLLBACK}_{self._entry_id}"
+        issue_id = migration_rollback_issue_id(self._entry_id)
         if not await async_legacy_code_installed(self.hass):
             # Uninstalled only in HACS (#201): a rollback would re-enable an
             # entry that can never load, so say why instead of trying.
@@ -214,7 +218,7 @@ class MigrationRollbackRepairFlow(RepairsFlow):
         rollback button again re-opens it while the legacy entry still exists.
         """
         ir.async_delete_issue(
-            self.hass, DOMAIN, f"{ISSUE_MIGRATION_ROLLBACK}_{self._entry_id}"
+            self.hass, DOMAIN, migration_rollback_issue_id(self._entry_id)
         )
         return self.async_create_entry(title="", data={})
 

@@ -118,6 +118,11 @@ def statistics_issue_id(entry_id: str) -> str:
     return f"{ISSUE_STATISTICS_ORPHANED}_{entry_id}"
 
 
+def migration_rollback_issue_id(entry_id: str) -> str:
+    """Return the per-entry Repairs issue id for the migration rollback."""
+    return f"{ISSUE_MIGRATION_ROLLBACK}_{entry_id}"
+
+
 # How long note_expected_disconnect()'s dedup pre-arming stays valid; see
 # TrueNASCoordinator._expected_disconnect_reason.
 _EXPECTED_DISCONNECT_GRACE = timedelta(minutes=15)
@@ -1712,7 +1717,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ---------------------------
     def _migration_rollback_issue_id(self) -> str:
         """Return the per-entry Repairs issue id for the migration rollback."""
-        return f"{ISSUE_MIGRATION_ROLLBACK}_{self.config_entry.entry_id}"
+        return migration_rollback_issue_id(self.config_entry.entry_id)
 
     def rollback_possible(self) -> bool:
         """Whether a rollback to the disabled legacy entry is still possible.
