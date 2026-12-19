@@ -88,10 +88,10 @@ def _session(text: str = _MARKDOWN, content_length: object = None) -> MagicMock:
     [
         ("27.0.1", "27"),
         ("27-RC.1", "27"),
-        ("25.10.3.1", "25.10"),
-        ("25.10-BETA.1", "25.10"),
-        ("25.10", "25.10"),
+        ("25.10.9", "25.10"),
+        ("25.10.12", "25.10"),
         ("26.0.0", "26"),
+        ("26.0.3", "26"),
         ("26-BETA.1", "26"),
         ("27.0.0-rc.1", "27"),
         ("27.0.0-beta.1", "27"),
@@ -105,11 +105,68 @@ def test_release_notes_url(version: str, branch: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("version", "tab"),
+    [
+        ("25.10.1", "25.10.1-25.10.8"),
+        ("25.10.3", "25.10.1-25.10.8"),
+        ("25.10.3.1", "25.10.1-25.10.8"),
+        ("25.10.8", "25.10.1-25.10.8"),
+        ("25.10.3-RC.1", "25.10.1-25.10.8"),
+        ("25.10.0", "25.10.0"),
+        ("25.10.0-RC.1", "25.10.0"),
+        ("25.10.0.1", "25.10.0"),
+        ("25.10-RC.1", "25.10.0"),
+        ("25.10-BETA.1", "25.10.0"),
+        ("25.10", "25.10.0"),
+    ],
+)
+def test_release_notes_url_points_to_the_grouped_tab(version: str, tab: str) -> None:
+    assert release_notes_url(version) == (
+        f"https://www.truenas.com/docs/scale/25.10/gettingstarted/versionnotes/#{tab}"
+    )
+
+
+@pytest.mark.parametrize(
     "version",
-    ["25.04.2", "24.10", "25", "None", "", "27.0.0-MASTER-20261201", "٢٧.0.1"],
+    [
+        "25.04.2",
+        "24.10",
+        "25.9.4",
+        "25",
+        "None",
+        "",
+        "27.0.0-MASTER-20261201",
+        "٢٧.0.1",
+    ],
 )
 def test_release_notes_url_without_documentation(version: str) -> None:
     assert release_notes_url(version) is None
+
+
+@pytest.mark.parametrize(
+    ("version", "branch"),
+    [("27.0.1", "27"), ("26.0.1", "26"), ("25.10.3", "25.10"), ("25.10.9", "25.10")],
+)
+async def test_fetch_reads_the_branch_of_the_version(version: str, branch: str) -> None:
+    session = _session("")
+
+    await async_fetch_release_notes(session, version)
+
+    assert session.get.call_args.args[0] == (
+        f"https://raw.githubusercontent.com/truenas/documentation/{branch}"
+        "/content/GettingStarted/VersionNotes.md"
+    )
+
+
+async def test_fetch_finds_a_version_inside_a_grouped_tab() -> None:
+    markdown = (
+        '<div data-tab-id="25.10.1-25.10.8" data-tab-label="25.10.1 – 25.10.8">\n'
+        '{{< expand "25.10.4 Notable Changes" "v" >}}\nFour.\n{{< /expand >}}\n'
+        '{{< expand "25.10.3 Notable Changes" "v" >}}\nThree.\n{{< /expand >}}\n'
+        "</div>\n"
+    )
+
+    assert await async_fetch_release_notes(_session(markdown), "25.10.3") == "Three."
 
 
 async def test_fetch_cleans_the_section_of_the_version() -> None:
