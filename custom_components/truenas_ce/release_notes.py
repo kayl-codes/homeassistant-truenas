@@ -28,13 +28,17 @@ _MAX_LENGTH = 512 * 1024
 
 # "27.0.1", "25.10.3.1", "27-RC.1"; anything else (nightlies) has no notes.
 _VERSION = re.compile(
-    r"(\d{2})(?:\.(\d{1,2}))?(?:\.\d+)*(?:-(?:BETA|RC)(?:\.\d+)?)?",
+    r"(\d{2})(?:\.(\d{1,2}))?(?:\.(\d+))?(?:\.\d+)*(?:-(?:BETA|RC)(?:\.\d+)?)?",
     re.IGNORECASE | re.ASCII,
 )
 # From this major version on, a documentation branch is named after it alone.
 _FIRST_ANNUAL_MAJOR = 26
 # Older release lines have no such page.
 _FIRST_DOCUMENTED = (25, 10)
+# The 25.10 page groups releases in tabs whose id is not the version: the patch
+# releases 1 to 8 share one tab, and 25.10.0 also holds its hotfix and
+# pre-releases. Every other release has a tab of its own, named after it.
+_GROUPED_TABS = {"25.10": ((1, 8, "25.10.1-25.10.8"), (0, 0, "25.10.0"))}
 
 # The repetitions are bounded so that a broken page cannot stall the event loop.
 # The tail of a tag is optional: an over-long opener must still be counted.
@@ -71,23 +75,37 @@ _HEADING_ID = re.compile(r"[ \t]{0,5}\{#[\w-]{1,100}\}")
 _BLANK_LINES = re.compile(r"\n{3,}")
 
 
-def _docs_branch(version: str) -> str | None:
-    """Return the documentation branch for ``version``, if it has one."""
+def _docs_page(version: str) -> tuple[str, int] | None:
+    """Return the documentation branch and patch number of ``version``, if any."""
     if not (match := _VERSION.fullmatch(version)):
         return None
     major, minor = int(match[1]), int(match[2] or 0)
+    patch = int(match[3] or 0)
     if major >= _FIRST_ANNUAL_MAJOR:
-        return str(major)
+        return str(major), patch
     if (major, minor) < _FIRST_DOCUMENTED:
         return None
-    return f"{major}.{match[2]}"
+    return f"{major}.{match[2]}", patch
+
+
+def _tab_anchor(version: str, branch: str, patch: int) -> str:
+    """Return the id of the tab that shows the notes of ``version``."""
+    return next(
+        (
+            tab
+            for first, last, tab in _GROUPED_TABS.get(branch, ())
+            if first <= patch <= last
+        ),
+        version,
+    )
 
 
 def release_notes_url(version: str) -> str | None:
     """Return the documentation page showing the notes of ``version``."""
-    if (branch := _docs_branch(version)) is None:
+    if (page := _docs_page(version)) is None:
         return None
-    return f"{_PAGE_URL.format(branch=branch)}#{version}"
+    branch, patch = page
+    return f"{_PAGE_URL.format(branch=branch)}#{_tab_anchor(version, branch, patch)}"
 
 
 def _block(text: str, start: int, tag: re.Pattern[str]) -> tuple[str, int] | None:
@@ -168,9 +186,10 @@ def _to_markdown(section: str, page: str) -> str:
 
 async def async_fetch_release_notes(session: ClientSession, version: str) -> str | None:
     """Return the release notes of ``version`` as Markdown, or ``None``."""
-    if (branch := _docs_branch(version)) is None:
+    if (page := _docs_page(version)) is None:
         _LOGGER.debug("No release notes are published for TrueNAS %s", version)
         return None
+    branch = page[0]
     url = _SOURCE_URL.format(branch=branch)
     try:
         async with session.get(url, timeout=_TIMEOUT) as response:
