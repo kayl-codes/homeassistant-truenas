@@ -14,6 +14,38 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+## [2.15.0] — System Update Release Notes & Repair Cleanups
+
+### Added
+- **Release notes for TrueNAS system updates.** When TrueNAS offers a new version, the system
+  **Update** entity now shows its release notes in the update dialog, taken from the official
+  TrueNAS documentation (the `truenas/documentation` repository on GitHub) when the dialog is
+  opened, with the links made absolute. The entity also links to the matching section of the
+  version notes page. If the notes cannot be fetched, the dialog shows "No update data
+  available." and the reason is logged. Versions without a documentation page (older than
+  25.10, nightlies) get that text as well. Checked against the 25.10 and 27 documentation
+  pages; not yet verified on a real update dialog with a pending TrueNAS update. (#276, #277)
+
+### Fixed
+- **Two Repairs entries for the same orphaned statistics with Spook.**
+  [Spook](https://github.com/frenck/spook) offers its own repair for recorder statistics without
+  an entity, TrueNAS ones included, so both showed up under **Repairs**. While the `spook`
+  integration is loaded, TrueNAS CE no longer raises its own issue and withdraws an existing one.
+  Once Home Assistant runs without Spook, the integration raises it again, unless you chose to
+  ignore it. Detection and the **Clean up orphaned statistics** button keep working. Covered by
+  automated tests; not yet verified on a real Home Assistant with orphaned statistics present. (#270)
+- **Orphaned-statistics repair stayed after removing the integration.** Deleting the TrueNAS CE
+  entry now also removes its Repairs issue for orphaned statistics, and a poll still running at
+  that moment no longer raises it again. Before Home Assistant 2026.11 a Repairs issue is not tied
+  to its config entry, so it could stay in the list with no integration left behind its fix. The
+  statistics themselves stay in the recorder. Covered by automated tests; not yet verified on a
+  real Home Assistant. (#274)
+- **Rollback repair stayed after removing the integration.** Deleting the TrueNAS CE entry now
+  also removes an unanswered "rollback available" entry under **Repairs**, raised by the
+  **Roll back migration** button. That entry is not tied to its config entry on any Home Assistant
+  version, so it stayed in the list with no integration left behind it. Covered by automated tests;
+  not yet verified on a real Home Assistant. (#275)
+
 ## [2.14.0] — App-Upgrade Backups, Username Login & Resilver Sensors
 
 ### Added
