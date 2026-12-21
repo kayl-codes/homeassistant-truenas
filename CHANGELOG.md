@@ -24,9 +24,7 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   version notes page; for 25.10 that is the tab which groups the version (25.10.1 to 25.10.8
   share one tab). If the notes cannot be fetched, the dialog shows "No update data
   available." and the reason is logged. Versions without a documentation page (older than
-  25.10, nightlies) get that text as well. Checked against the 25.10 and 27 documentation
-  pages; not yet verified on a real update dialog with a pending TrueNAS update.
-  (#276, #277, #279)
+  25.10, nightlies) get that text as well. (#276, #277, #279)
 
 ### Fixed
 - **Two Repairs entries for the same orphaned statistics with Spook.**
