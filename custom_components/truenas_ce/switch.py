@@ -11,6 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SECRET_SCRUB_FILTER
+from .app_jobs import async_follow_app_action
+from .const import APP_OFF_STATES, APP_ON_STATES
 from .entity import TrueNASEntity
 from .entity import async_add_entities as setup_entities
 from .switch_types import (  # noqa: F401
@@ -39,6 +41,7 @@ async def async_setup_entry(
         "TrueNASServiceSwitch": TrueNASServiceSwitch,
         "TrueNASCloudsyncSwitch": TrueNASCloudsyncSwitch,
         "TrueNASCronjobSwitch": TrueNASCronjobSwitch,
+        "TrueNASAppSwitch": TrueNASAppSwitch,
     }
     await setup_entities(hass, config_entry, dispatcher)
 
@@ -115,3 +118,40 @@ class TrueNASCronjobSwitch(_TrueNASEnableSwitch):
     """Define a TrueNAS Cronjob Switch."""
 
     _update_method = "cronjob.update"
+
+
+# ---------------------------
+#   TrueNASAppSwitch
+# ---------------------------
+class TrueNASAppSwitch(_TrueNASSwitch):
+    """Start and stop an app; on while it is running or deploying."""
+
+    @property
+    def is_on(self) -> bool:
+        """Return true if the app is running or on its way there."""
+        return self._data.get("state") in APP_ON_STATES
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start the app."""
+        await self._async_change_app("start", APP_ON_STATES)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Stop the app."""
+        await self._async_change_app("stop", APP_OFF_STATES)
+
+    async def _async_change_app(self, action: str, done_states: frozenset[str]) -> None:
+        """Run app.start or app.stop unless the app is already there."""
+        app_id = self._data["id"]
+        # The polled state may be a minute old, so ask TrueNAS before acting.
+        app = await self.coordinator.api.query("app.get_instance", [app_id])
+        self._raise_if_api_error(action)
+        state = app.get("state") if isinstance(app, dict) else None
+        # While a job started here is pending, the reported state may still change
+        # and the job may fail: send the call, so this caller gets its own result.
+        if state in done_states and not self.coordinator.app_transition(app_id):
+            _LOGGER.debug("App %s is %s; %s skipped", app_id, state, action)
+            await self.coordinator.async_request_refresh()
+            return
+        job_id = await self.coordinator.api.query(f"app.{action}", [app_id])
+        self._raise_if_api_error(action)
+        await async_follow_app_action(self.coordinator, app_id, action, job_id)

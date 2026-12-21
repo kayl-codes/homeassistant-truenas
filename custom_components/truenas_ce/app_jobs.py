@@ -29,6 +29,8 @@ _LOGGER.addFilter(SECRET_SCRUB_FILTER)
 _GET_JOBS = "core.get_jobs"
 _TRACEBACK_MARKER = "Traceback (most recent call last):"
 _EXCEPTION_SUFFIXES = ("Error", "Exception")
+# State shown for an app while the job of a user action runs.
+_TRANSITION_STATES: dict[str, str] = {"start": "DEPLOYING", "stop": "STOPPING"}
 # Methods that change what an app is doing; their first argument is the app name.
 _APP_CHANGE_METHODS: frozenset[str] = frozenset(
     {
@@ -145,10 +147,11 @@ async def async_app_changed_since(
 
 
 async def async_follow_app_action(
-    coordinator: TrueNASCoordinator, action: str, job_id: Any
+    coordinator: TrueNASCoordinator, app_id: str, action: str, job_id: Any
 ) -> None:
     """Wait for the job of a user action and raise if it failed.
 
+    ``action`` is "start" or "stop"; the app shows that transition meanwhile.
     A job that is still running or whose outcome cannot be read is only logged.
     """
     if not isinstance(job_id, int):
@@ -157,9 +160,17 @@ async def async_follow_app_action(
             action,
             coordinator.host,
         )
+        await coordinator.async_request_refresh()
         return
-    job = await async_wait_for_app_job(coordinator.api, job_id)
-    await coordinator.async_request_refresh()
+    transition = _TRANSITION_STATES[action]
+    coordinator.begin_app_transition(app_id, transition)
+    try:
+        job = await async_wait_for_app_job(coordinator.api, job_id)
+        # Not debounced, and read while the transition still shows, so the old
+        # state does not flash up in between.
+        await coordinator.async_refresh()
+    finally:
+        coordinator.end_app_transition(app_id, transition)
     if job is None or job.get("state") in APP_UPDATE_JOB_ACTIVE_STATES:
         _LOGGER.warning(
             "The outcome of app %s job %s on %s is unknown; please check the app "

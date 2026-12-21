@@ -353,7 +353,9 @@ class TrueNASAppBinarySensor(TrueNASBinarySensor):
 
         job_id = await self.coordinator.api.query("app.start", [self._data["id"]])
         self._raise_if_api_error("start")
-        await async_follow_app_action(self.coordinator, "start", job_id)
+        await async_follow_app_action(
+            self.coordinator, self._data["id"], "start", job_id
+        )
 
     async def stop(self) -> None:
         """Stop an App."""
@@ -374,4 +376,6 @@ class TrueNASAppBinarySensor(TrueNASBinarySensor):
 
         job_id = await self.coordinator.api.query("app.stop", [self._data["id"]])
         self._raise_if_api_error("stop")
-        await async_follow_app_action(self.coordinator, "stop", job_id)
+        await async_follow_app_action(
+            self.coordinator, self._data["id"], "stop", job_id
+        )

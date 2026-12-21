@@ -468,6 +468,21 @@
             },
             "certificate_expired": {
                 "name": "Caducado"
+            },
+            "app": {
+                "state_attributes": {
+                    "status": {
+                        "name": "Estado",
+                        "state": {
+                            "running": "En ejecución",
+                            "deploying": "Iniciando",
+                            "stopping": "Deteniendo",
+                            "stopped": "Detenida",
+                            "crashed": "Fallida",
+                            "unknown": "Desconocido"
+                        }
+                    }
+                }
             }
         },
         "switch": {
@@ -476,6 +491,21 @@
             },
             "cronjob_switch": {
                 "name": "Habilitado"
+            },
+            "app_switch": {
+                "state_attributes": {
+                    "status": {
+                        "name": "Estado",
+                        "state": {
+                            "running": "En ejecución",
+                            "deploying": "Iniciando",
+                            "stopping": "Deteniendo",
+                            "stopped": "Detenida",
+                            "crashed": "Fallida",
+                            "unknown": "Desconocido"
+                        }
+                    }
+                }
             }
         }
     },

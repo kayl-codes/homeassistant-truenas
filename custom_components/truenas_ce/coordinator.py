@@ -1007,6 +1007,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._vm_push = _PushSourceState()
         self._container_push = _PushSourceState()
         self._app_push = _PushSourceState()
+        # App id -> states shown for this integration's running jobs, newest last.
+        self._app_transitions: dict[str, list[str]] = {}
         # Running app upgrade jobs are looked up once after setup, so an
         # upgrade that outlived an HA restart or entry reload is tracked again.
         self._app_upgrade_jobs_adopted = False
@@ -3118,8 +3120,46 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             carried = previous.get(uid, {})
             for field in self._APP_UPDATE_JOB_FIELDS:
                 vals[field] = carried.get(field, self._APP_UPDATE_JOB_DEFAULTS[field])
+            vals["reported_state"] = vals.get("state")
+            self._set_app_status(uid, vals)
 
         await self._refresh_app_update_jobs()
+
+    def _set_app_status(self, uid: str, vals: dict[str, Any]) -> None:
+        """Show a running transition, else what TrueNAS last reported."""
+        state = self.app_transition(uid) or vals.get("reported_state")
+        vals["state"] = state
+        # Translation keys for attribute values have to be lowercase.
+        vals["status"] = str(state or "unknown").lower()
+
+    def _show_app_status(self, app_id: str) -> None:
+        """Apply the transitions to one app and notify the entities."""
+        if vals := self.ds["app"].get(app_id):
+            vals.setdefault("reported_state", vals.get("state"))
+            self._set_app_status(app_id, vals)
+            self.async_update_listeners()
+
+    def app_transition(self, app_id: str) -> str | None:
+        """Return the state shown for an app while a job for it runs."""
+        running = self._app_transitions.get(app_id)
+        return running[-1] if running else None
+
+    def begin_app_transition(self, app_id: str, state: str) -> None:
+        """Show ``state`` for an app until its start or stop job has ended.
+
+        A quick job can end before TrueNAS reports the transition at all.
+        """
+        self._app_transitions.setdefault(app_id, []).append(state)
+        self._show_app_status(app_id)
+
+    def end_app_transition(self, app_id: str, state: str) -> None:
+        """Drop one job's transition; other jobs on the app keep theirs."""
+        running = self._app_transitions.get(app_id, [])
+        if state in running:
+            running.remove(state)
+        if not running:
+            self._app_transitions.pop(app_id, None)
+        self._show_app_status(app_id)
 
     async def _refresh_app_update_jobs(self) -> None:
         """Mirror the state of every tracked app upgrade job into ``ds["app"]``.

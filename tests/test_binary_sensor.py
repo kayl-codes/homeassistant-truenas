@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -16,6 +17,7 @@ from custom_components.truenas_ce.binary_sensor import (
     TrueNASVMBinarySensor,
 )
 from custom_components.truenas_ce.binary_sensor_types import (
+    SENSOR_TYPES,
     TrueNASBinarySensorEntityDescription,
 )
 from custom_components.truenas_ce.const import (
@@ -368,6 +370,15 @@ def _make_app(data: dict | None = None) -> TrueNASAppBinarySensor:
     )
 
 
+def test_app_binary_sensor_exposes_the_status() -> None:
+    description = next(desc for desc in SENSOR_TYPES if desc.key == "app")
+    data = {"id": "a1", "name": "app1", "status": "stopped"}
+    app = TrueNASAppBinarySensor(
+        make_coordinator(data={"app": {"o1": data}}), description, "o1"
+    )
+    assert app.extra_state_attributes["status"] == "stopped"
+
+
 async def test_app_start_invalid_state_returns() -> None:
     app = _make_app()
     app.coordinator.api.query.return_value = None
@@ -429,7 +440,7 @@ async def test_app_action_raises_when_its_job_fails(action: str, state: str) -> 
         "host": app.coordinator.host,
         "error": "pull rate limit",
     }
-    app.coordinator.async_request_refresh.assert_awaited_once()
+    app.coordinator.async_refresh.assert_awaited_once()
 
 
 async def test_app_action_does_not_raise_while_its_job_still_runs(
@@ -444,6 +455,63 @@ async def test_app_action_does_not_raise_while_its_job_still_runs(
         await app.start()
 
     assert "is unknown" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("action", "current", "transition"),
+    [("start", "STOPPED", "DEPLOYING"), ("stop", "RUNNING", "STOPPING")],
+)
+async def test_app_action_shows_its_transition_while_the_job_runs(
+    action: str, current: str, transition: str
+) -> None:
+    app = _make_app()
+    coordinator = app.coordinator
+    coordinator.api.query.side_effect = [{"state": current}, 5]
+    seen = []
+
+    async def _wait(*_args: object) -> dict:
+        seen.append(coordinator.begin_app_transition.call_args.args)
+        seen.append(coordinator.end_app_transition.call_count)
+        return {"id": 5, "state": "SUCCESS"}
+
+    async def _refresh() -> None:
+        # The outcome is read while the transition still shows.
+        seen.append(coordinator.end_app_transition.call_count)
+
+    coordinator.async_refresh.side_effect = _refresh
+
+    with patch("custom_components.truenas_ce.app_jobs.async_wait_for_app_job", _wait):
+        await getattr(app, action)()
+
+    assert seen == [(app._data["id"], transition), 0, 0]
+    coordinator.end_app_transition.assert_called_once_with(app._data["id"], transition)
+
+
+async def test_app_action_ends_its_transition_when_waiting_is_cancelled() -> None:
+    app = _make_app()
+    app.coordinator.api.query.side_effect = [{"state": "STOPPED"}, 5]
+    with (
+        patch(
+            "custom_components.truenas_ce.app_jobs.async_wait_for_app_job",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await app.start()
+
+    app.coordinator.end_app_transition.assert_called_once_with(
+        app._data["id"], "DEPLOYING"
+    )
+
+
+async def test_app_action_without_a_job_id_only_refreshes() -> None:
+    app = _make_app()
+    app.coordinator.api.query.side_effect = [{"state": "STOPPED"}, None]
+
+    await app.start()
+
+    app.coordinator.begin_app_transition.assert_not_called()
+    app.coordinator.async_request_refresh.assert_awaited_once()
 
 
 @pytest.mark.parametrize("jobs", [[{"id": 5, "state": "SUCCESS"}], []])
