@@ -105,6 +105,7 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._container_push = _PushSourceState()
     coord._app_push = _PushSourceState()
     coord._app_upgrade_jobs_adopted = False
+    coord._app_transitions = {}
     coord.orphaned_statistics = []
     coord.last_updatecheck_update = datetime(1970, 1, 1, tzinfo=UTC)
     coord.last_snapshot_cleanup = datetime(1970, 1, 1, tzinfo=UTC)
@@ -6643,6 +6644,73 @@ async def test_on_app_push_refreshes_and_notifies() -> None:
 
     assert coord.ds["app"]["app1"]["running"] is True
     coord.async_set_updated_data.assert_called_once_with(coord.ds)
+
+
+def _coordinator_with_app(state: str) -> TrueNASCoordinator:
+    coord = _bare_coordinator()
+    coord.ds = {"app": {"app1": {"state": state, "status": state.lower()}}}
+    coord.state = MagicMock()
+    coord.state.get_app = AsyncMock(side_effect=lambda: {"app1": {"state": state}})
+    coord._refresh_app_update_jobs = AsyncMock()
+    coord.async_update_listeners = MagicMock()
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("state", "status"),
+    [("RUNNING", "running"), ("CRASHED", "crashed"), (None, "unknown")],
+)
+async def test_refresh_app_derives_a_lowercase_status(
+    state: str | None, status: str
+) -> None:
+    coord = _coordinator_with_app("STOPPED")
+    coord.state.get_app = AsyncMock(return_value={"app1": {"state": state}})
+
+    await coord._refresh_app()
+
+    assert coord.ds["app"]["app1"]["status"] == status
+
+
+async def test_app_transition_is_shown_at_once_and_survives_a_refresh() -> None:
+    coord = _coordinator_with_app("RUNNING")
+
+    coord.begin_app_transition("app1", "STOPPING")
+
+    assert coord.ds["app"]["app1"]["status"] == "stopping"
+    coord.async_update_listeners.assert_called_once_with()
+    await coord._refresh_app()
+    assert coord.ds["app"]["app1"]["state"] == "STOPPING"
+    assert coord.ds["app"]["app1"]["status"] == "stopping"
+
+
+async def test_ended_app_transition_lets_the_truenas_state_through() -> None:
+    coord = _coordinator_with_app("STOPPED")
+    coord.begin_app_transition("app1", "DEPLOYING")
+
+    coord.end_app_transition("app1", "DEPLOYING")
+    await coord._refresh_app()
+
+    assert coord.ds["app"]["app1"]["status"] == "stopped"
+
+
+async def test_ending_an_outdated_app_transition_keeps_the_newer_one() -> None:
+    coord = _coordinator_with_app("STOPPED")
+    coord.begin_app_transition("app1", "DEPLOYING")
+    coord.begin_app_transition("app1", "STOPPING")
+
+    coord.end_app_transition("app1", "DEPLOYING")
+    await coord._refresh_app()
+
+    assert coord.ds["app"]["app1"]["status"] == "stopping"
+
+
+def test_app_transition_for_an_unknown_app_notifies_nobody() -> None:
+    coord = _coordinator_with_app("RUNNING")
+
+    coord.begin_app_transition("gone", "STOPPING")
+
+    assert "gone" not in coord.ds["app"]
+    coord.async_update_listeners.assert_not_called()
 
 
 async def test_stop_app_push_unsubscribes_and_clears() -> None:

@@ -1007,6 +1007,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._vm_push = _PushSourceState()
         self._container_push = _PushSourceState()
         self._app_push = _PushSourceState()
+        # App id -> state shown while this integration's job for it runs.
+        self._app_transitions: dict[str, str] = {}
         # Running app upgrade jobs are looked up once after setup, so an
         # upgrade that outlived an HA restart or entry reload is tracked again.
         self._app_upgrade_jobs_adopted = False
@@ -3118,8 +3120,34 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             carried = previous.get(uid, {})
             for field in self._APP_UPDATE_JOB_FIELDS:
                 vals[field] = carried.get(field, self._APP_UPDATE_JOB_DEFAULTS[field])
+            self._set_app_status(uid, vals)
 
         await self._refresh_app_update_jobs()
+
+    def _set_app_status(self, uid: str, vals: dict[str, Any]) -> None:
+        """Apply a running transition and derive the translatable status."""
+        if (transition := self._app_transitions.get(uid)) is not None:
+            vals["state"] = transition
+        # Translation keys for attribute values have to be lowercase.
+        vals["status"] = str(vals.get("state") or "unknown").lower()
+
+    def begin_app_transition(self, app_id: str, state: str) -> None:
+        """Show ``state`` for an app until its start or stop job has ended.
+
+        A quick job can end before TrueNAS reports the transition at all.
+        """
+        self._app_transitions[app_id] = state
+        if vals := self.ds["app"].get(app_id):
+            self._set_app_status(app_id, vals)
+            self.async_update_listeners()
+
+    def end_app_transition(self, app_id: str, state: str) -> None:
+        """Let the next refresh show what TrueNAS reports again.
+
+        A later action on the same app with another state is left alone.
+        """
+        if self._app_transitions.get(app_id) == state:
+            del self._app_transitions[app_id]
 
     async def _refresh_app_update_jobs(self) -> None:
         """Mirror the state of every tracked app upgrade job into ``ds["app"]``.

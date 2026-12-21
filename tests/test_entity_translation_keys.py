@@ -66,6 +66,7 @@ _NAME_ALLOWLIST: dict[tuple[str, str], str] = {
     (_BINARY_SENSOR, "app"): _DATA_NAMED,
     (_BINARY_SENSOR, "directoryservices"): _DATA_NAMED,
     ("switch", "service_switch"): _DATA_NAMED,
+    ("switch", "app_switch"): _DATA_NAMED,
     (_UPDATE, "system_update"): _DEVICE_NAMED,
     (_UPDATE, "app_update"): _DEVICE_NAMED,
 }

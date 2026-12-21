@@ -14,6 +14,15 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Added
+- **A switch per app.** Each TrueNAS app gets a switch that starts and stops it and shows
+  its state: on while the app is running or deploying, off while it is stopped, stopping or
+  crashed. If TrueNAS could not start or stop the app, the switch shows an error.
+  ([discussion #271](https://github.com/kayl-codes/homeassistant-truenas/discussions/271))
+- **App status.** The app binary sensor and the app switch have a translated *Status*
+  attribute (running, starting, stopping, stopped, crashed). Starting and stopping is shown
+  as soon as you trigger it from Home Assistant.
+
 ### Fixed
 - **A failed restart after a failed app update is no longer reported as requested.** The
   integration now follows the `app.start` job to its result. If it fails, the notification

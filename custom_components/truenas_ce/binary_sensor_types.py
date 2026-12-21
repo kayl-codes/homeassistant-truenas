@@ -78,6 +78,7 @@ DEVICE_ATTRIBUTES_SERVICE = (
 
 DEVICE_ATTRIBUTES_APP = (
     "name",
+    "status",
     "version",
     "latest_version",
     "human_version",

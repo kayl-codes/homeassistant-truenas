@@ -57,6 +57,18 @@ SENSOR_TYPES: tuple[TrueNASSwitchEntityDescription, ...] = (
         data_attributes_list=("description",),
         func="TrueNASCronjobSwitch",
     ),
+    TrueNASSwitchEntityDescription(
+        key="app_switch",
+        name=None,
+        translation_key="app_switch",
+        ha_group="Apps",
+        data_path="app",
+        data_name="name",
+        data_uid=None,
+        data_reference="id",
+        data_attributes_list=("status",),
+        func="TrueNASAppSwitch",
+    ),
 )
 
 SENSOR_SERVICES: tuple[Any, ...] = ()

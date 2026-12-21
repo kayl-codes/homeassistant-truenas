@@ -161,6 +161,16 @@ the current state without waiting for the next poll interval.
 > and re-created on the next start) and simply become `unavailable` — this preserves their
 > history and any customisations (name, area, hidden state) across stop/start cycles.
 
+Each app also has a **switch** that starts and stops it. It is on while the app is running
+or deploying, and off while it is stopped, stopping or crashed. Turning it on starts a
+stopped or crashed app. The switch waits for the TrueNAS job (up to 5 minutes) and shows an
+error if TrueNAS could not start or stop the app.
+
+The switch and the app's binary sensor have a **Status** attribute: `running`, `deploying`
+(shown as *Starting*), `stopping`, `stopped` or `crashed` (`unknown` if TrueNAS reports no
+state). When you start or stop an app from Home Assistant, the attribute changes at once
+and stays until TrueNAS has finished the job.
+
 Each app's **Update** entity supports Home Assistant's install-progress feature: after
 starting an update, it reports the live `update_percentage` and a short status description
 while the TrueNAS upgrade job runs, and surfaces a failed/aborted job as an error instead of
@@ -195,8 +205,8 @@ notification. Updates that are still running when Home Assistant restarts are pi
 again; in that case a failure is still reported, but the app is not restarted, because its
 state before the update is unknown.
 
-> **Apps** is a monitored group (enabled by default). You can disable it under
-> *Settings → Devices & Services → TrueNAS → Configure → Monitored groups*.
+> Apps are a core group: they are always monitored and are not listed under *Monitored
+> groups*.
 
 ## Cloudsync
 Control and monitor status and attributes for each TrueNAS cloudsync task.
