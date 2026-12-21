@@ -66,7 +66,8 @@ jobs:
         # it, and 10.x lacks `habluetooth.util.recover_adapter`, which the test plugin
         # patches. Bump it together with homeassistant.
         run: |
-          pip install -r requirements_tests_only_binary_exempt.txt pytest-homeassistant-custom-component==0.13.375 habluetooth==7.1.2
+          pip install -r requirements_tests_only_binary_exempt.txt pytest-homeassistant-custom-component==0.13.375
+          pip install --only-binary ":all:" habluetooth==7.1.2
       - name: Test with pytest
         run: pytest --cov=custom_components/truenas_ce --cov-report=term-missing
 
