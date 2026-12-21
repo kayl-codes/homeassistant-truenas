@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from _fakes import make_coordinator
 from homeassistant.exceptions import HomeAssistantError
@@ -406,3 +408,49 @@ async def test_app_stop_success() -> None:
     app.coordinator.api.query.side_effect = [{"state": "RUNNING"}, None]
     await app.stop()
     app.coordinator.api.query.assert_awaited_with("app.stop", ["a1"])
+
+
+@pytest.mark.parametrize(
+    ("action", "state"), [("start", "STOPPED"), ("stop", "RUNNING")]
+)
+async def test_app_action_raises_when_its_job_fails(action: str, state: str) -> None:
+    app = _make_app()
+    app.coordinator.api.query.side_effect = [
+        {"state": state},
+        5,
+        [{"id": 5, "state": "FAILED", "error": "pull rate limit"}],
+    ]
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await getattr(app, action)()
+
+    assert exc_info.value.translation_key == "action_failed"
+    assert exc_info.value.translation_placeholders == {
+        "action": action,
+        "host": app.coordinator.host,
+        "error": "pull rate limit",
+    }
+    app.coordinator.async_request_refresh.assert_awaited_once()
+
+
+async def test_app_action_does_not_raise_while_its_job_still_runs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = _make_app()
+    app.coordinator.api.query.side_effect = [{"state": "STOPPED"}, 5]
+    with patch(
+        "custom_components.truenas_ce.app_jobs.async_wait_for_app_job",
+        AsyncMock(return_value={"id": 5, "state": "RUNNING"}),
+    ):
+        await app.start()
+
+    assert "is unknown" in caplog.text
+
+
+@pytest.mark.parametrize("jobs", [[{"id": 5, "state": "SUCCESS"}], []])
+async def test_app_action_does_not_raise_without_a_failed_job(jobs: list) -> None:
+    app = _make_app()
+    app.coordinator.api.query.side_effect = [{"state": "STOPPED"}, 5, jobs]
+    await app.start()
+    app.coordinator.api.query.assert_awaited_with(
+        "core.get_jobs", params=[[["id", "=", 5]]]
+    )

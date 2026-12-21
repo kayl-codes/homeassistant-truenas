@@ -185,10 +185,15 @@ application's changelog is shown as well if the app's catalog entry has one. Cus
 with only an image update have no notes.
 
 If an update fails, TrueNAS can leave the app stopped. The integration then starts the app
-again and shows a persistent notification with the TrueNAS reason. A later successful update
-dismisses it. Updates that are still running when Home Assistant restarts are picked up again;
-in that case a failure is still reported, but the app is not restarted, because its state before
-the update is unknown.
+again and shows a persistent notification with the TrueNAS reason. If starting it fails too
+(for example because of the registry's pull rate limit), the integration tries again every
+15 minutes, four times in total, and the notification says what happens next. After that you
+have to start the app yourself. It stops trying earlier as soon as the app runs again,
+somebody changed it or aborted the start in TrueNAS. These attempts are lost when Home
+Assistant or the integration is restarted. A later successful update dismisses the
+notification. Updates that are still running when Home Assistant restarts are picked up
+again; in that case a failure is still reported, but the app is not restarted, because its
+state before the update is unknown.
 
 > **Apps** is a monitored group (enabled by default). You can disable it under
 > *Settings → Devices & Services → TrueNAS → Configure → Monitored groups*.

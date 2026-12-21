@@ -14,6 +14,15 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 
 ## [Unreleased]
 
+### Fixed
+- **A failed restart after a failed app update is no longer reported as requested.** The
+  integration now follows the `app.start` job to its result. If it fails, the notification
+  shows the TrueNAS reason and the start is repeated every 15 minutes, up to four times,
+  unless the app runs again, was changed meanwhile or the start was aborted. (#282)
+- **The `app_start` and `app_stop` actions now raise an error when TrueNAS could not start or
+  stop the app**, instead of reporting success. They wait for the TrueNAS job, up to
+  5 minutes. (#282)
+
 ## [2.15.0] — System Update Release Notes & Repair Cleanups
 
 ### Added
