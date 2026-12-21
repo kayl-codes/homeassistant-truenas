@@ -145,8 +145,11 @@ class TrueNASAppSwitch(_TrueNASSwitch):
         # The polled state may be a minute old, so ask TrueNAS before acting.
         app = await self.coordinator.api.query("app.get_instance", [app_id])
         self._raise_if_api_error(action)
-        if isinstance(app, dict) and app.get("state") in done_states:
-            _LOGGER.debug("App %s is %s; %s skipped", app_id, app["state"], action)
+        state = app.get("state") if isinstance(app, dict) else None
+        # While a job started here is pending, the reported state may still change
+        # and the job may fail: send the call, so this caller gets its own result.
+        if state in done_states and not self.coordinator.app_transition(app_id):
+            _LOGGER.debug("App %s is %s; %s skipped", app_id, state, action)
             await self.coordinator.async_request_refresh()
             return
         job_id = await self.coordinator.api.query(f"app.{action}", [app_id])

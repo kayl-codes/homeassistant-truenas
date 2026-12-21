@@ -238,3 +238,21 @@ def test_has_entry_accepts_non_blank_string(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(f"{__name__}._load_entity_section", lambda _relative: section)
     assert _has_entry(_STRINGS, _SENSOR, "k")
     assert _has_entry(_ICONS, _SENSOR, "k")
+
+
+@pytest.mark.parametrize(
+    ("platform", "key"), [("binary_sensor", "app"), ("switch", "app_switch")]
+)
+def test_every_app_status_value_is_translated(platform: str, key: str) -> None:
+    strings = json.loads(
+        (Path(sensor_types.__file__).parent / "strings.json").read_text("utf-8")
+    )
+    states = strings["entity"][platform][key]["state_attributes"]["status"]["state"]
+    assert set(states) == {
+        "running",
+        "deploying",
+        "stopping",
+        "stopped",
+        "crashed",
+        "unknown",
+    }

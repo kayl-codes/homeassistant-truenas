@@ -166,9 +166,11 @@ async def async_follow_app_action(
     coordinator.begin_app_transition(app_id, transition)
     try:
         job = await async_wait_for_app_job(coordinator.api, job_id)
+        # Not debounced, and read while the transition still shows, so the old
+        # state does not flash up in between.
+        await coordinator.async_refresh()
     finally:
         coordinator.end_app_transition(app_id, transition)
-    await coordinator.async_request_refresh()
     if job is None or job.get("state") in APP_UPDATE_JOB_ACTIVE_STATES:
         _LOGGER.warning(
             "The outcome of app %s job %s on %s is unknown; please check the app "

@@ -105,6 +105,7 @@ def make_coordinator(
         scrub_lock=asyncio.Lock(),
         async_run_task=AsyncMock(),
         set_optimistic_running=MagicMock(),
+        app_transition=MagicMock(return_value=None),
         begin_app_transition=MagicMock(),
         end_app_transition=MagicMock(),
         note_expected_disconnect=MagicMock(),

@@ -6676,6 +6676,7 @@ async def test_app_transition_is_shown_at_once_and_survives_a_refresh() -> None:
 
     coord.begin_app_transition("app1", "STOPPING")
 
+    assert coord.ds["app"]["app1"]["state"] == "STOPPING"
     assert coord.ds["app"]["app1"]["status"] == "stopping"
     coord.async_update_listeners.assert_called_once_with()
     await coord._refresh_app()
@@ -6693,7 +6694,7 @@ async def test_ended_app_transition_lets_the_truenas_state_through() -> None:
     assert coord.ds["app"]["app1"]["status"] == "stopped"
 
 
-async def test_ending_an_outdated_app_transition_keeps_the_newer_one() -> None:
+async def test_ending_an_older_app_transition_keeps_the_newer_one() -> None:
     coord = _coordinator_with_app("STOPPED")
     coord.begin_app_transition("app1", "DEPLOYING")
     coord.begin_app_transition("app1", "STOPPING")
@@ -6702,6 +6703,40 @@ async def test_ending_an_outdated_app_transition_keeps_the_newer_one() -> None:
     await coord._refresh_app()
 
     assert coord.ds["app"]["app1"]["status"] == "stopping"
+
+
+def test_ending_an_app_transition_restores_the_reported_state_at_once() -> None:
+    """Without a refresh in between, e.g. because app.query failed."""
+    coord = _coordinator_with_app("STOPPED")
+    coord.begin_app_transition("app1", "DEPLOYING")
+    coord.async_update_listeners.reset_mock()
+
+    coord.end_app_transition("app1", "DEPLOYING")
+
+    assert coord.ds["app"]["app1"]["state"] == "STOPPED"
+    assert coord.ds["app"]["app1"]["status"] == "stopped"
+    assert coord.app_transition("app1") is None
+    coord.async_update_listeners.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("second", "ended", "shown"),
+    [
+        ("DEPLOYING", "DEPLOYING", "DEPLOYING"),
+        ("STOPPING", "STOPPING", "DEPLOYING"),
+    ],
+)
+def test_app_shows_the_job_that_is_still_running(
+    second: str, ended: str, shown: str
+) -> None:
+    coord = _coordinator_with_app("STOPPED")
+    coord.begin_app_transition("app1", "DEPLOYING")
+    coord.begin_app_transition("app1", second)
+    assert coord.ds["app"]["app1"]["state"] == second
+
+    coord.end_app_transition("app1", ended)
+
+    assert coord.ds["app"]["app1"]["state"] == shown
 
 
 def test_app_transition_for_an_unknown_app_notifies_nobody() -> None:

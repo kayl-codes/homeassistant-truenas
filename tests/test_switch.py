@@ -218,6 +218,31 @@ async def test_app_switch_raises_when_truenas_rejects_a_call(
     follow.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("method", "reported", "pending", "action"),
+    [
+        ("async_turn_off", "STOPPED", "DEPLOYING", "stop"),
+        ("async_turn_on", "RUNNING", "STOPPING", "start"),
+        # A repeated call: the pending job may still fail.
+        ("async_turn_on", "DEPLOYING", "DEPLOYING", "start"),
+        ("async_turn_off", "STOPPED", "STOPPING", "stop"),
+    ],
+)
+async def test_app_switch_does_not_skip_while_its_own_job_is_pending(
+    method: str, reported: str, pending: str, action: str
+) -> None:
+    switch = _app_switch(pending)
+    switch.coordinator.app_transition.return_value = pending
+    switch.coordinator.api.query = AsyncMock(side_effect=[{"state": reported}, 42])
+
+    with patch(_FOLLOW, AsyncMock()) as follow:
+        await getattr(switch, method)()
+
+    switch.coordinator.app_transition.assert_called_once_with("immich")
+    switch.coordinator.api.query.assert_awaited_with(f"app.{action}", ["immich"])
+    follow.assert_awaited_once_with(switch.coordinator, "immich", action, 42)
+
+
 async def test_every_switch_description_has_a_class_in_the_dispatcher() -> None:
     with patch(
         "custom_components.truenas_ce.switch.setup_entities", AsyncMock()
