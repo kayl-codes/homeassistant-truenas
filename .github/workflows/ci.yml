@@ -62,8 +62,12 @@ jobs:
         # fnv-hash-fast, lru-dict, ...) to versions that don't ship wheels for every
         # release, and pytest-homeassistant-custom-component's mock-open==1.4.0
         # dependency has never published a wheel, only an sdist, on any release.
+        # habluetooth is pinned to Home Assistant's own constraint: nothing here applies
+        # it, and 10.x lacks `habluetooth.util.recover_adapter`, which the test plugin
+        # patches. Bump it together with homeassistant.
         run: |
           pip install -r requirements_tests_only_binary_exempt.txt pytest-homeassistant-custom-component==0.13.375
+          pip install --only-binary ":all:" habluetooth==7.1.2
       - name: Test with pytest
         run: pytest --cov=custom_components/truenas_ce --cov-report=term-missing
 

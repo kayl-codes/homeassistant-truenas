@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SECRET_SCRUB_FILTER
+from .app_jobs import async_follow_app_action
 from .binary_sensor_types import (  # noqa: F401
     SENSOR_SERVICES,
     SENSOR_TYPES,
@@ -350,8 +351,9 @@ class TrueNASAppBinarySensor(TrueNASBinarySensor):
             )
             return
 
-        await self.coordinator.api.query("app.start", [self._data["id"]])
+        job_id = await self.coordinator.api.query("app.start", [self._data["id"]])
         self._raise_if_api_error("start")
+        await async_follow_app_action(self.coordinator, "start", job_id)
 
     async def stop(self) -> None:
         """Stop an App."""
@@ -370,5 +372,6 @@ class TrueNASAppBinarySensor(TrueNASBinarySensor):
             )
             return
 
-        await self.coordinator.api.query("app.stop", [self._data["id"]])
+        job_id = await self.coordinator.api.query("app.stop", [self._data["id"]])
         self._raise_if_api_error("stop")
+        await async_follow_app_action(self.coordinator, "stop", job_id)

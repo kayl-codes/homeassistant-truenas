@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
+from collections.abc import Callable
+from enum import Enum, auto
 from logging import DEBUG, WARNING, getLogger
 from time import monotonic
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from homeassistant.components import persistent_notification
@@ -23,7 +25,13 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SECRET_SCRUB_FILTER
+from .app_jobs import (
+    async_app_changed_since,
+    async_wait_for_app_job,
+    summarize_job_error,
+)
 from .const import (
+    APP_RESTART_RETRY_DELAYS,
     APP_UPDATE_JOB_ACTIVE_STATES,
     APP_UPDATE_JOB_POLL_INTERVAL,
     APP_UPDATE_JOB_TIMEOUT,
@@ -42,12 +50,12 @@ from .update_types import (  # noqa: F401
 _LOGGER = getLogger(__name__)
 _LOGGER.addFilter(SECRET_SCRUB_FILTER)
 DEVICE_UPDATE = "device_update"
+# Coordinator-based platform: updates are centralised, no per-entity throttling.
+PARALLEL_UPDATES = 0
 
 _APP_RUNNING = "RUNNING"
 _UNKNOWN_ERROR = "unknown error"
 _NO_UPDATE_DATA = "No update data available."
-_TRACEBACK_MARKER = "Traceback (most recent call last):"
-_EXCEPTION_SUFFIXES = ("Error", "Exception")
 _UPDATE_FAILED_NOTIFY_PREFIX = "truenas_ce_app_update_failed"
 # Stand-in job when TrueNAS no longer reports the upgrade job at all.
 _JOB_OUTCOME_UNKNOWN: dict[str, Any] = {
@@ -60,10 +68,48 @@ _JOB_OUTCOME_UNKNOWN: dict[str, Any] = {
 
 # Outcomes of the post-failure restart attempt, rendered in the notification.
 _RESTART_NOT_NEEDED = "The app is still running."
+_GET_APP = "app.get_instance"
 _APP_RESTARTABLE_STATES: frozenset[str] = frozenset({"STOPPED", "CRASHED"})
 _RESTART_TRIGGERED = (
     "The app was stopped by the failed update; a restart has been requested. "
     "Please verify in TrueNAS that it is running again."
+)
+_RESTART_SUCCEEDED = (
+    "The app was stopped by the failed update and has been started again."
+)
+_RESTART_RETRY = (
+    "The app was stopped by the failed update and starting it again failed:\n"
+    "{reason}\n\nHome Assistant tries again in {minutes} minutes."
+)
+_RESTART_GAVE_UP = (
+    "The app was stopped by the failed update and could not be started again:\n"
+    "{reason}\n\nPlease start it manually in TrueNAS."
+)
+_RESTART_NOW_RUNNING = (
+    "The app was stopped by the failed update and is running again now."
+)
+_RESTART_CHANGED = (
+    "The app was stopped by the failed update and starting it again failed:\n"
+    "{reason}\n\nThe app or TrueNAS was changed or restarted meanwhile, so no "
+    "further attempts are made; please check the app in TrueNAS."
+)
+_RESTART_UNCHECKED = (
+    "The app was stopped by the failed update and starting it again failed:\n"
+    "{reason}\n\nThe app's state was unclear at the last attempt, so it was not "
+    "started again; please check it in TrueNAS."
+)
+_RESTART_ABORTED = (
+    "The app was stopped by the failed update and starting it again was aborted "
+    "in TrueNAS, so no further attempts are made; please check the app in TrueNAS."
+)
+_RESTART_INTERRUPTED = (
+    "Home Assistant was interrupted while bringing the app back up; please check "
+    "it in TrueNAS."
+)
+_RESTART_ABANDONED = (
+    "The app was stopped by the failed update. Home Assistant stopped trying to "
+    "start it again (the integration was reloaded or an error occurred); please "
+    "check it in TrueNAS."
 )
 _RESTART_TRANSITIONING = (
     "The app is currently {state}; please check in TrueNAS that it comes back up."
@@ -84,6 +130,47 @@ _RESTART_SKIPPED_ADOPTED = (
 _RESTART_SKIPPED_SUPERSEDED = (
     "A newer update of the app was started meanwhile, so the app was left untouched."
 )
+
+
+class _Restart(NamedTuple):
+    """Result of trying to bring an app back after a failed upgrade."""
+
+    outcome: str
+    # Set if TrueNAS accepted the start but its job failed; worth trying again.
+    failed_job_id: int | None = None
+    error: str = ""
+    # Set if the start job was still active when the wait ended.
+    running_job_id: int | None = None
+
+    @property
+    def needs_follow_up(self) -> bool:
+        """Whether the start job still has to be followed or repeated."""
+        return self.failed_job_id is not None or self.running_job_id is not None
+
+    @property
+    def is_final(self) -> bool:
+        """Whether no further attempt follows: not failed and not rejected."""
+        return self.failed_job_id is None and self.outcome != _RESTART_FAILED
+
+
+class _Retry(Enum):
+    """What to do about an app whose start job failed."""
+
+    NOW = auto()
+    LATER = auto()  # its state cannot be told right now
+    RUNNING = auto()
+    CHANGED = auto()
+
+
+_RETRY_STOPPED: dict[_Retry, str] = {
+    _Retry.RUNNING: _RESTART_NOW_RUNNING,
+    _Retry.CHANGED: _RESTART_CHANGED,
+}
+
+
+def _retry_message(error: str, delay: int) -> str:
+    """Outcome text for a failed start that is tried again after ``delay`` s."""
+    return _RESTART_RETRY.format(reason=error, minutes=delay // 60)
 
 
 # One DNS label: letters, digits and inner hyphens (underscore is common in
@@ -176,51 +263,6 @@ def _app_release_notes(installed: Any, summary: Any) -> str | None:
     if isinstance(changelog, str) and changelog.strip():
         parts.append(changelog.strip())
     return "\n\n".join(parts) or None
-
-
-def summarize_job_error(error: Any) -> str:
-    """Reduce a TrueNAS job error to a human-readable reason.
-
-    Failed chart migrations embed a full Python traceback. Keep the leading
-    context (e.g. "[EFAULT] Failed to execute 'x' migration") and the message
-    of the final exception line; plain errors are returned unchanged.
-    """
-    text = str(error or "").strip()
-    head, marker, tail = text.partition(_TRACEBACK_MARKER)
-    if not marker:
-        return text
-
-    head = head.strip().rstrip(":").strip()
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
-    # The exception message starts at the last "SomeError: ..." line and may
-    # continue over further lines; fall back to the very last line.
-    reason = lines[-1] if lines else ""
-    for index in range(len(lines) - 1, -1, -1):
-        if message := _exception_message(lines[index]):
-            reason = " ".join([message, *lines[index + 1 :]])
-            break
-    return f"{head}: {reason}" if head and reason else head or reason
-
-
-def _exception_message(line: str) -> str | None:
-    """Return the message of a final traceback line, else ``None``.
-
-    Matches e.g. "Exception: <reason>" or "middlewared.CallError: <reason>".
-    """
-    name, sep, message = line.partition(":")
-    message = message.strip()
-    if (
-        sep
-        and message
-        and name.endswith(_EXCEPTION_SUFFIXES)
-        and name.replace(".", "_").isidentifier()
-    ):
-        return message
-    return None
-
-
-# Updates are centralized in the coordinator; entity actions may run unlimited.
-PARALLEL_UPDATES = 0
 
 
 # ---------------------------
@@ -348,6 +390,8 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
 
     entity_description: TrueNASUpdateEntityDescription
     TYPE = DEVICE_UPDATE
+    # Counts handled upgrade outcomes; a restart retry of an older one gives up.
+    _restart_generation = 0
 
     def __init__(
         self,
@@ -577,6 +621,9 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         a confirmed failure, never for an unknown outcome. ``restart_skipped``
         is the reason shown instead when the app must not be restarted.
         """
+        # A newer outcome replaces whatever an earlier failure still retries.
+        self._restart_generation += 1
+        generation = self._restart_generation
         if job.get("state") == "SUCCESS":
             persistent_notification.async_dismiss(self.hass, self._notification_id)
             return None
@@ -589,10 +636,23 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
                 reason, _RESTART_SKIPPED_UNKNOWN, outcome_known=False
             )
             return reason
-        restart_outcome = (
-            restart_skipped or await self._async_restart_after_failed_upgrade()
-        )
-        self._notify_update_failed(reason, restart_outcome)
+        if restart_skipped:
+            self._notify_update_failed(reason, restart_skipped)
+            return reason
+        target = self._data.get("latest_version")
+        restart = _Restart(_RESTART_INTERRUPTED)
+        try:
+            restart = await self._async_restart_after_failed_upgrade()
+        finally:
+            # A newer outcome during the restart owns the notification.
+            if generation == self._restart_generation:
+                self._notify_update_failed(reason, restart.outcome, target=target)
+        if restart.needs_follow_up:
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass,
+                self._async_follow_restart(reason, target, restart, generation),
+                f"{DOMAIN} app restart retry {self._data['id']}",
+            )
         return reason
 
     async def _async_watch_late_upgrade(
@@ -726,7 +786,7 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
             return _JOB_OUTCOME_UNKNOWN
         return {"state": known}
 
-    async def _async_restart_after_failed_upgrade(self) -> str:
+    async def _async_restart_after_failed_upgrade(self) -> _Restart:
         """Bring the app back up if the failed upgrade left it stopped.
 
         The install pre-check guarantees the app was RUNNING before the
@@ -735,7 +795,7 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         (DEPLOYING/STOPPING) are left alone.
         """
         app_id = self._data["id"]
-        instance = await self.coordinator.api.query("app.get_instance", [app_id])
+        instance = await self.coordinator.api.query(_GET_APP, [app_id])
         if not isinstance(instance, dict) or "state" not in instance:
             _LOGGER.warning(
                 "Could not determine the state of app %s on %s after its "
@@ -744,12 +804,12 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
                 self.coordinator.host,
                 self.coordinator.api.error or "invalid response",
             )
-            return _RESTART_UNKNOWN
+            return _Restart(_RESTART_UNKNOWN)
         state = str(instance["state"])
         if state == _APP_RUNNING:
-            return _RESTART_NOT_NEEDED
+            return _Restart(_RESTART_NOT_NEEDED)
         if state not in _APP_RESTARTABLE_STATES:
-            return _RESTART_TRANSITIONING.format(state=state)
+            return _Restart(_RESTART_TRANSITIONING.format(state=state))
 
         _LOGGER.warning(
             "App %s on %s is %s after its upgrade failed; starting it again",
@@ -757,19 +817,221 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
             self.coordinator.host,
             state,
         )
-        if await self.coordinator.api.query("app.start", [app_id]) is None:
-            _LOGGER.error(
-                "Failed to restart app %s on %s after its upgrade failed: %s",
+        return await self._async_start_stopped_app()
+
+    async def _async_start_stopped_app(self) -> _Restart:
+        """Start the app and follow the start job to its outcome."""
+        app_id = self._data["id"]
+        job_id = await self.coordinator.api.query("app.start", [app_id])
+        if job_id is None:
+            error = str(self.coordinator.api.error or _UNKNOWN_ERROR)
+            self._log_failed_restart(error)
+            return _Restart(_RESTART_FAILED, error=error)
+        job = None
+        if isinstance(job_id, int):
+            job = await async_wait_for_app_job(self.coordinator.api, job_id)
+        else:
+            _LOGGER.warning(
+                "TrueNAS returned no job id for the restart of app %s on %s; its "
+                "outcome is not checked",
                 app_id,
                 self.coordinator.host,
-                self.coordinator.api.error or _UNKNOWN_ERROR,
             )
-            return _RESTART_FAILED
         await self.coordinator.async_request_refresh()
-        return _RESTART_TRIGGERED
+        return self._start_job_result(job_id, job)
+
+    async def _async_await_running_start(self, restart: _Restart) -> _Restart:
+        """Keep following a start job that outlasted the first wait."""
+        if restart.running_job_id is None:
+            return restart
+        job = await async_wait_for_app_job(
+            self.coordinator.api,
+            restart.running_job_id,
+            APP_UPDATE_LATE_WATCH_TIMEOUT,
+        )
+        await self.coordinator.async_request_refresh()
+        return self._start_job_result(restart.running_job_id, job)
+
+    def _start_job_result(self, job_id: Any, job: dict[str, Any] | None) -> _Restart:
+        """Turn the last seen state of a start job into the restart outcome."""
+        if job is None:
+            return _Restart(_RESTART_TRIGGERED)
+        state = job.get("state")
+        if state == "SUCCESS":
+            return _Restart(_RESTART_SUCCEEDED)
+        if state in APP_UPDATE_JOB_ACTIVE_STATES:
+            return _Restart(_RESTART_TRIGGERED, running_job_id=job_id)
+        error = summarize_job_error(job.get("error")) or str(state)
+        self._log_failed_restart(error)
+        if state == "ABORTED":
+            # Somebody stopped the start on purpose; repeating it would override.
+            return _Restart(_RESTART_ABORTED)
+        return _Restart(
+            _retry_message(error, APP_RESTART_RETRY_DELAYS[0]), job_id, error
+        )
+
+    def _log_failed_restart(self, error: Any) -> None:
+        """Log that the app could not be started after its failed upgrade."""
+        _LOGGER.error(
+            "Failed to restart app %s on %s after its upgrade failed: %s",
+            self._data["id"],
+            self.coordinator.host,
+            error,
+        )
+
+    async def _async_pause_before_retry(self, delay: int) -> bool:
+        """Wait ``delay`` s; return whether the app was seen running meanwhile.
+
+        The job list only shows the jobs the API key may see, so a start and
+        stop by another user is noticed through the polled app state instead.
+        """
+        uid = str(self._data["id"])
+        seen_running: list[bool] = []
+
+        @callback
+        def _check_app() -> None:
+            if self.coordinator.data.get("app", {}).get(uid, {}).get("running"):
+                seen_running.append(True)
+
+        unsubscribe = self.coordinator.async_add_listener(_check_app)
+        try:
+            await asyncio.sleep(delay)
+        finally:
+            unsubscribe()
+        return bool(seen_running)
+
+    async def _async_retry_decision(
+        self, failed_job_id: int, *, seen_running: bool
+    ) -> _Retry:
+        """Whether the failed start may be repeated now.
+
+        Not if the app was started, stopped or changed since: repeating the
+        start would then override what somebody did on purpose.
+        """
+        app_id = self._data["id"]
+        if str(app_id) not in self.coordinator.data.get("app", {}):
+            return _Retry.CHANGED
+        if seen_running:
+            # Somebody started it; it may have stopped again since.
+            state = await self._async_app_state()
+            return _Retry.RUNNING if state == _APP_RUNNING else _Retry.CHANGED
+        changed = await async_app_changed_since(
+            self.coordinator.api, str(app_id), failed_job_id
+        )
+        if changed:
+            return _Retry.CHANGED
+        if changed is None:
+            self._log_unchecked_app()
+            return _Retry.LATER
+        if (state := await self._async_app_state()) is None:
+            return _Retry.LATER
+        if state == _APP_RUNNING:
+            return _Retry.RUNNING
+        if state in _APP_RESTARTABLE_STATES:
+            return _Retry.NOW
+        _LOGGER.info(
+            "App %s on %s is %s; not starting it now",
+            app_id,
+            self.coordinator.host,
+            state,
+        )
+        return _Retry.LATER
+
+    async def _async_app_state(self) -> str | None:
+        """State of the app before a retry, or ``None`` (logged) if unknown."""
+        instance = await self.coordinator.api.query(_GET_APP, [self._data["id"]])
+        if not isinstance(instance, dict) or "state" not in instance:
+            self._log_unchecked_app()
+            return None
+        return str(instance["state"])
+
+    def _log_unchecked_app(self) -> None:
+        """Log why the app could not be checked before a retry."""
+        _LOGGER.warning(
+            "Could not check app %s on %s before trying to start it again: %s",
+            self._data["id"],
+            self.coordinator.host,
+            self.coordinator.api.error or "invalid response",
+        )
+
+    async def _async_follow_restart(
+        self, reason: str, target: Any, restart: _Restart, generation: int
+    ) -> None:
+        """Follow a start that has not succeeded and repeat it if it failed.
+
+        Keeps the notification of the failed upgrade up to date, also when
+        this task is cancelled or dies, until a newer upgrade outcome than
+        ``generation`` replaces it.
+        """
+
+        def _report(outcome: str) -> None:
+            if generation == self._restart_generation:
+                self._notify_update_failed(reason, outcome, target=target)
+
+        settled = False
+        try:
+            if restart.running_job_id is not None:
+                restart = await self._async_await_running_start(restart)
+                _report(restart.outcome)
+            if restart.failed_job_id is not None:
+                await self._async_retry_restart(
+                    _report, restart.failed_job_id, restart.error, generation
+                )
+            settled = True
+        finally:
+            if not settled:
+                _report(_RESTART_ABANDONED)
+
+    async def _async_retry_restart(
+        self,
+        report: Callable[[str], None],
+        failed_job_id: int,
+        error: str,
+        generation: int,
+    ) -> None:
+        """Start the app again after the pauses in ``APP_RESTART_RETRY_DELAYS``.
+
+        Errors such as a registry's pull rate limit pass with time.
+        """
+        delays = APP_RESTART_RETRY_DELAYS
+        for attempt, delay in enumerate(delays, start=1):
+            seen_running = await self._async_pause_before_retry(delay)
+            if generation != self._restart_generation:
+                return
+            decision = await self._async_retry_decision(
+                failed_job_id, seen_running=seen_running
+            )
+            if stopped := _RETRY_STOPPED.get(decision):
+                _LOGGER.info(
+                    "No further attempts to start app %s on %s: %s",
+                    self._data["id"],
+                    self.coordinator.host,
+                    decision.name,
+                )
+                report(stopped.format(reason=error))
+                return
+            if decision is _Retry.NOW:
+                result = await self._async_await_running_start(
+                    await self._async_start_stopped_app()
+                )
+                if result.is_final:
+                    report(result.outcome)
+                    return
+                error = result.error
+                # A rejected call has no job: the last failed one stays the anchor.
+                failed_job_id = result.failed_job_id or failed_job_id
+            if attempt < len(delays):
+                report(_retry_message(error, delays[attempt]))
+        template = _RESTART_UNCHECKED if decision is _Retry.LATER else _RESTART_GAVE_UP
+        report(template.format(reason=error))
 
     def _notify_update_failed(
-        self, reason: str, restart_outcome: str, *, outcome_known: bool = True
+        self,
+        reason: str,
+        restart_outcome: str,
+        *,
+        outcome_known: bool = True,
+        target: Any = None,
     ) -> None:
         """Tell the user why the upgrade failed and what happened to the app.
 
@@ -777,7 +1039,7 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
         result, so the upgrade is reported as unknown rather than failed.
         """
         name = self._data.get("name") or self._data["id"]
-        target = self._data.get("latest_version")
+        target = target or self._data.get("latest_version")
         target_text = f" to version {target}" if target and target != "unknown" else ""
         if outcome_known:
             label, verdict, title = "Reason reported by TrueNAS", "failed", "failed"
