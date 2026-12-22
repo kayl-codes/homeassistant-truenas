@@ -36,6 +36,7 @@ from .const import (
     SCRUB_ACTION_START,
     SCRUB_ACTION_STOP,
     SCRUB_JOB_TIMEOUT,
+    SCRUB_STATE_CANCELED,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
 from .entity import (
@@ -189,17 +190,28 @@ class TrueNASPoolScrubButton(TrueNASButton):
         action = self.entity_description.scrub_action
         required_states = self.entity_description.scrub_states
         outcome_known = await self._follow_scrub_job(pool_name, result)
-        # Only "Run scrub" marks the task RUNNING; resume is a START too, but
-        # continues the paused scrub rather than starting a run. If the job
-        # could not be read, the re-read below shows the real state instead.
-        if action == SCRUB_ACTION_START and not required_states and outcome_known:
-            self.coordinator.set_optimistic_running(
-                self.entity_description.data_path or "", task_id
-            )
         # Re-read the pool so the scrub state and progress follow right away.
         # TrueNAS already took the action, so a failed re-read is only logged;
         # the entities keep the old state until the next poll catches up.
-        await self._refresh_pools()
+        refresh_error = await self._refresh_pools()
+        # Only "Run scrub" marks the task RUNNING; resume is a START too, but
+        # continues the paused scrub rather than starting a run. If the job
+        # could not be read, the re-read shows the real state instead. A scrub
+        # stopped while the job was followed (not held by the lock) must not
+        # be shown as running. A failed re-read, or one that still shows the
+        # state from before the start, says nothing, so the start counts.
+        if (
+            action == SCRUB_ACTION_START
+            and not required_states
+            and outcome_known
+            and (
+                refresh_error is not None
+                or self._scrub_state(pool_name) != SCRUB_STATE_CANCELED
+            )
+        ):
+            self.coordinator.set_optimistic_running(
+                self.entity_description.data_path or "", task_id
+            )
 
     async def _follow_scrub_job(self, pool_name: str, job_id: object) -> bool:
         """Follow the job of a scrub action; return False if its outcome is unknown.
