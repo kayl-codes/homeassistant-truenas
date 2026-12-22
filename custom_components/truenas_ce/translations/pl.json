@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "Nie można wznowić scrubu puli {pool}: żaden scrub nie jest wstrzymany."
         },
+        "scrub_run_not_possible": {
+            "message": "Nie można uruchomić scrubu puli {pool}: scrub jest już uruchomiony lub wstrzymany. Najpierw go zatrzymaj."
+        },
         "scrub_stop_not_possible": {
             "message": "Nie można zatrzymać scrubu puli {pool}: żaden scrub nie jest uruchomiony ani wstrzymany."
         },

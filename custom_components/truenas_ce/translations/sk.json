@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "Scrub poolu {pool} nie je možné obnoviť: žiadny scrub nie je pozastavený."
         },
+        "scrub_run_not_possible": {
+            "message": "Scrub poolu {pool} nie je možné spustiť: scrub už beží alebo je pozastavený. Najprv ho zastavte."
+        },
         "scrub_stop_not_possible": {
             "message": "Scrub poolu {pool} nie je možné zastaviť: žiadny scrub nebeží ani nie je pozastavený."
         },
