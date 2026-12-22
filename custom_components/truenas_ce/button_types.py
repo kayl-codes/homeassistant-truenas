@@ -31,8 +31,9 @@ class TrueNASButtonEntityDescription(ButtonEntityDescription, TrueNASEntityDescr
 
     api_method: str | None = None
     func: str = "TrueNASButton"
-    # Scrub buttons only: the pool.scrub.scrub action to send, and the pool
-    # scrub states it applies to (empty = no check, e.g. "Run scrub").
+    # Scrub buttons only: the scrub action to send (pool.scrub.scrub or, on
+    # TrueNAS 27+, zpool.scrub.run), and the pool scrub states it applies to
+    # (empty = no check, e.g. "Run scrub").
     scrub_action: str = SCRUB_ACTION_START
     scrub_states: tuple[str, ...] = ()
 
