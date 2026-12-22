@@ -158,10 +158,10 @@ async def test_scrub_button_failed_job_raises(
     assert exc_info.value.translation_placeholders["error"] == (
         "[EBUSY] A scrub is already running"
     )
-    # Nothing started, so the task must not show RUNNING; only the state check
-    # read the pools.
+    # Nothing started, so the task must not show RUNNING. The pools were read
+    # twice: by the state check and again after the failed job.
     button.coordinator.set_optimistic_running.assert_not_called()
-    button.coordinator.async_refresh_pools.assert_awaited_once()
+    assert button.coordinator.async_refresh_pools.await_count == 2
 
 
 async def test_scrub_button_failed_job_without_error_names_the_state(
@@ -178,21 +178,61 @@ async def test_scrub_button_failed_job_without_error_names_the_state(
 @pytest.mark.parametrize(
     "job",
     [
-        None,
         {"id": 123, "state": "WAITING"},
         {"id": 123, "state": "RUNNING"},
-        {"id": 123},
     ],
 )
-async def test_scrub_button_accepts_a_job_with_unknown_outcome(
-    job: dict | None, _scrub_job: AsyncMock
+async def test_scrub_button_runs_a_job_still_active(
+    job: dict, _scrub_job: AsyncMock
 ) -> None:
-    """A job still running, or no longer readable, is not an error."""
+    """A job still running is not an error and the task shows RUNNING."""
     _scrub_job.return_value = job
     button = _make_scrub_button(data=_TASK)
     button.coordinator.api.query.return_value = 123
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+    assert button.coordinator.async_refresh_pools.await_count == 2
+
+
+@pytest.mark.parametrize("job", [None, {"id": 123}, {"id": 123, "state": None}])
+async def test_scrub_button_unknown_outcome_is_not_marked_running(
+    job: dict | None, _scrub_job: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unreadable job is not an error, but the task must not show RUNNING."""
+    _scrub_job.return_value = job
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_not_called()
+    # The state check and the re-read after the action both read the pools.
+    assert button.coordinator.async_refresh_pools.await_count == 2
+    if isinstance(job, dict):
+        assert "has no readable state" in caplog.text
+
+
+async def test_scrub_control_button_unknown_outcome_neither_raises_nor_runs(
+    _scrub_job: AsyncMock,
+) -> None:
+    _scrub_job.return_value = None
+    button = _make_scrub_button(data=_TASK, key="scrub_pause", pool=_RUNNING)
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_not_called()
+    assert button.coordinator.async_refresh_pools.await_count == 2
+
+
+async def test_scrub_button_failed_job_survives_a_failed_reread(
+    _scrub_job: AsyncMock,
+) -> None:
+    """The job error is raised even if the pool re-read after it fails."""
+    _scrub_job.return_value = {"id": 123, "state": "FAILED", "error": "[EBUSY] busy"}
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    button.coordinator.async_refresh_pools.side_effect = [None, RuntimeError("x")]
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_failed"
+    assert exc_info.value.translation_placeholders["error"] == "[EBUSY] busy"
     assert button.coordinator.async_refresh_pools.await_count == 2
 
 
@@ -238,8 +278,8 @@ async def test_scrub_control_button_failed_job_raises(_scrub_job: AsyncMock) -> 
     with pytest.raises(HomeAssistantError) as exc_info:
         await button.async_press()
     assert exc_info.value.translation_placeholders["error"] == "boom"
-    # Only the state check re-read the pools; the failed action did not.
-    button.coordinator.async_refresh_pools.assert_awaited_once()
+    # The state check and the re-read after the failed job read the pools.
+    assert button.coordinator.async_refresh_pools.await_count == 2
 
 
 @pytest.mark.parametrize("pool", [_RUNNING, _PAUSED])

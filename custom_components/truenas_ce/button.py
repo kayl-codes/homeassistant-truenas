@@ -177,10 +177,11 @@ class TrueNASPoolScrubButton(TrueNASButton):
             action,
             pool_name,
         )
-        await self._follow_scrub_job(pool_name, result)
+        outcome_known = await self._follow_scrub_job(pool_name, result)
         # Only "Run scrub" marks the task RUNNING; resume is a START too, but
-        # continues the paused scrub rather than starting a run.
-        if action == SCRUB_ACTION_START and not required_states:
+        # continues the paused scrub rather than starting a run. If the job
+        # could not be read, the re-read below shows the real state instead.
+        if action == SCRUB_ACTION_START and not required_states and outcome_known:
             self.coordinator.set_optimistic_running(
                 self.entity_description.data_path or "", task_id
             )
@@ -189,29 +190,43 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # the entities keep the old state until the next poll catches up.
         await self._refresh_pools()
 
-    async def _follow_scrub_job(self, pool_name: str, job_id: object) -> None:
-        """Raise if the job of the scrub action failed.
+    async def _follow_scrub_job(self, pool_name: str, job_id: object) -> bool:
+        """Follow the job of a scrub action; return False if its outcome is unknown.
 
         TrueNAS returns a job id once it accepted the call, so a failure (for
         example a start while a scrub already runs) only shows in the job. A job
-        that is still active after ``SCRUB_JOB_TIMEOUT`` s, or whose outcome
-        cannot be read, counts as accepted.
+        that is still active after ``SCRUB_JOB_TIMEOUT`` s counts as accepted.
+        A job that is no longer reported or cannot be read has an unknown
+        outcome. A job that failed re-reads the pools, so the entities show
+        what TrueNAS did, and then raises.
         """
         if not isinstance(job_id, int) or isinstance(job_id, bool):
-            return
+            # Not a job id at all: nothing to follow, so the action counts as sent.
+            return True
         job = await async_wait_for_app_job(
             self.coordinator.api, job_id, SCRUB_JOB_TIMEOUT, label="scrub job"
         )
         if job is None:
-            return
+            # async_wait_for_app_job has already logged why it could not read it.
+            return False
         state = job.get("state")
-        if not isinstance(state, str) or state in APP_UPDATE_JOB_ACTIVE_STATES:
-            return
-        if state != "SUCCESS":
-            raise self._scrub_failed(
+        if not isinstance(state, str):
+            _LOGGER.warning(
+                "TrueNAS scrub job %s on pool %r has no readable state: %r",
+                job_id,
                 pool_name,
-                summarize_job_error(job.get("error")) or state,
+                state,
             )
+            return False
+        if state in APP_UPDATE_JOB_ACTIVE_STATES or state == "SUCCESS":
+            return True
+        # The failed action changed nothing, but the pool may have changed under
+        # us (e.g. a scrub that just ended); re-read it like a successful action.
+        await self._refresh_pools()
+        raise self._scrub_failed(
+            pool_name,
+            summarize_job_error(job.get("error")) or state,
+        )
 
     def _scrub_call(
         self, pool_name: str, action: str
