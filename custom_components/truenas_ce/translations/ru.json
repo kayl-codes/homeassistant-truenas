@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "Не удалось возобновить scrub пула {pool}: scrub не приостановлен."
         },
+        "scrub_run_not_possible": {
+            "message": "Не удалось запустить scrub пула {pool}: scrub уже выполняется или приостановлен. Сначала остановите его."
+        },
         "scrub_stop_not_possible": {
             "message": "Не удалось остановить scrub пула {pool}: scrub не выполняется и не приостановлен."
         },
