@@ -144,13 +144,19 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # the state check, and Stop followed by Resume would then start a new
         # scrub on the pool just stopped.
         async with self.coordinator.scrub_lock:
-            result = await self._send_scrub_action(pool_name, task_id)
+            result, start_before = await self._send_scrub_action(pool_name, task_id)
         # Following the job can take up to SCRUB_JOB_TIMEOUT s. Hold no lock
         # meanwhile, so a Stop or Pause press is not held up behind it.
-        await self._finish_scrub_action(pool_name, task_id, result)
+        await self._finish_scrub_action(pool_name, task_id, result, start_before)
 
-    async def _send_scrub_action(self, pool_name: str, task_id: object) -> object:
-        """Check the scrub state if this button needs one, then send its action."""
+    async def _send_scrub_action(
+        self, pool_name: str, task_id: object
+    ) -> tuple[object, object]:
+        """Check the scrub state if this button needs one, then send its action.
+
+        Return the job id TrueNAS answered with, and the start time of the
+        scrub on record just before the action went out.
+        """
         action = self.entity_description.scrub_action
         required_states = self.entity_description.scrub_states
         blocked_states = self.entity_description.scrub_blocked_states
@@ -170,6 +176,7 @@ class TrueNASPoolScrubButton(TrueNASButton):
                     translation_placeholders={"pool": pool_name},
                 )
         method, params = self._scrub_call(pool_name, action)
+        start_before = self._scrub_start(pool_name)
         result = await self.coordinator.api.query(method, params)
         if result is None:
             raise self._scrub_failed(
@@ -181,10 +188,10 @@ class TrueNASPoolScrubButton(TrueNASButton):
             action,
             pool_name,
         )
-        return result
+        return result, start_before
 
     async def _finish_scrub_action(
-        self, pool_name: str, task_id: object, result: object
+        self, pool_name: str, task_id: object, result: object, start_before: object
     ) -> None:
         """Follow the job of a sent action, then show its state."""
         action = self.entity_description.scrub_action
@@ -198,8 +205,10 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # continues the paused scrub rather than starting a run. If the job
         # could not be read, the re-read shows the real state instead. A scrub
         # stopped while the job was followed (not held by the lock) must not
-        # be shown as running. A failed re-read, or one that still shows the
-        # state from before the start, says nothing, so the start counts.
+        # be shown as running. A failed re-read says nothing, so the start
+        # counts. So does a CANCELED that is still the scrub from before the
+        # start: only a CANCELED scrub with a new start time was started by
+        # this press and stopped since.
         if (
             action == SCRUB_ACTION_START
             and not required_states
@@ -207,6 +216,7 @@ class TrueNASPoolScrubButton(TrueNASButton):
             and (
                 refresh_error is not None
                 or self._scrub_state(pool_name) != SCRUB_STATE_CANCELED
+                or self._scrub_start(pool_name) == start_before
             )
         ):
             self.coordinator.set_optimistic_running(
@@ -301,8 +311,8 @@ class TrueNASPoolScrubButton(TrueNASButton):
             },
         )
 
-    def _scrub_state(self, pool_name: str) -> str | None:
-        """Return the pool's scrub state, or None if no scrub is on record.
+    def _scrub_record(self, pool_name: str) -> dict[str, Any] | None:
+        """Return the pool's data if its last scan is a scrub, else None.
 
         A resilver also reports SCANNING but cannot be paused or stopped
         through the scrub API, so only a scan of function SCRUB counts.
@@ -320,7 +330,17 @@ class TrueNASPoolScrubButton(TrueNASButton):
         )
         if pool is None or pool.get("scan_function") != SCAN_FUNCTION_SCRUB:
             return None
-        return pool_scrub_state(pool)
+        return pool
+
+    def _scrub_state(self, pool_name: str) -> str | None:
+        """Return the pool's scrub state, or None if no scrub is on record."""
+        pool = self._scrub_record(pool_name)
+        return None if pool is None else pool_scrub_state(pool)
+
+    def _scrub_start(self, pool_name: str) -> object:
+        """Return the start time of the pool's scrub on record, or None."""
+        pool = self._scrub_record(pool_name)
+        return None if pool is None else pool.get("scrub_start")
 
 
 # ---------------------------
