@@ -690,3 +690,21 @@ async def test_refresh_button_press_refreshes_coordinator() -> None:
     button = TrueNASRefreshButton(coordinator)
     await button.async_press()
     coordinator.async_refresh.assert_awaited_once()
+
+
+async def test_scrub_job_is_followed_without_holding_the_lock(
+    _scrub_job: AsyncMock,
+) -> None:
+    """Waiting for the job must not block a Stop or Pause press behind the lock."""
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    lock_held_while_following: list[bool] = []
+
+    async def follow(*_args: object, **_kwargs: object) -> dict:
+        lock_held_while_following.append(button.coordinator.scrub_lock.locked())
+        return {"id": 123, "state": "SUCCESS"}
+
+    _scrub_job.side_effect = follow
+    await button.async_press()
+    assert lock_held_while_following == [False]
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)

@@ -143,9 +143,12 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # the state check, and Stop followed by Resume would then start a new
         # scrub on the pool just stopped.
         async with self.coordinator.scrub_lock:
-            await self._send_scrub_action(pool_name, task_id)
+            result = await self._send_scrub_action(pool_name, task_id)
+        # Following the job can take up to SCRUB_JOB_TIMEOUT s. Hold no lock
+        # meanwhile, so a Stop or Pause press is not held up behind it.
+        await self._finish_scrub_action(pool_name, task_id, result)
 
-    async def _send_scrub_action(self, pool_name: str, task_id: object) -> None:
+    async def _send_scrub_action(self, pool_name: str, task_id: object) -> object:
         """Check the scrub state if this button needs one, then send its action."""
         action = self.entity_description.scrub_action
         required_states = self.entity_description.scrub_states
@@ -177,6 +180,14 @@ class TrueNASPoolScrubButton(TrueNASButton):
             action,
             pool_name,
         )
+        return result
+
+    async def _finish_scrub_action(
+        self, pool_name: str, task_id: object, result: object
+    ) -> None:
+        """Follow the job of a sent action, then show its state."""
+        action = self.entity_description.scrub_action
+        required_states = self.entity_description.scrub_states
         outcome_known = await self._follow_scrub_job(pool_name, result)
         # Only "Run scrub" marks the task RUNNING; resume is a START too, but
         # continues the paused scrub rather than starting a run. If the job
