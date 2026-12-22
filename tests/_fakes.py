@@ -116,6 +116,7 @@ def make_coordinator(
         supports_update_run=MagicMock(return_value=False),
         supports_container_api=MagicMock(return_value=False),
         supports_service_control=MagicMock(return_value=False),
+        supports_zpool_scrub=MagicMock(return_value=False),
         is_data_path_failing=MagicMock(return_value=False),
         state=SimpleNamespace(stale_endpoints=frozenset()),
         get_known_app_names=MagicMock(side_effect=_known_app_names),

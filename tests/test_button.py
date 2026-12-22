@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from custom_components.truenas_ce.button_types import (
     TrueNASButtonEntityDescription,
 )
 from custom_components.truenas_ce.const import DOMAIN
+from custom_components.truenas_ce.coordinator import TrueNASCoordinator
 
 _RUN_DESC = TrueNASButtonEntityDescription(
     key="rsynctask_run", name="Run", data_path="rsynctask", api_method="rsynctask.run"
@@ -249,6 +251,96 @@ async def test_scrub_run_button_tolerates_failed_refresh_after_start() -> None:
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
     # The re-read ran and failed; the press still succeeded.
     button.coordinator.async_refresh_pools.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("key", "pool", "params"),
+    [
+        # START carries threshold 0: by default TrueNAS returns silently when
+        # the last scrub is newer than 35 days.
+        ("scrub_run", None, {"action": "START", "threshold": 0}),
+        ("scrub_pause", _RUNNING, {"action": "PAUSE"}),
+        # Resume is START too, so it needs the threshold as well.
+        ("scrub_resume", _PAUSED, {"action": "START", "threshold": 0}),
+        # zpool.scrub.run has no STOP.
+        ("scrub_stop", _RUNNING, {"action": "CANCEL"}),
+    ],
+)
+async def test_scrub_button_uses_zpool_scrub_run_on_truenas_27(
+    key: str, pool: dict | None, params: dict
+) -> None:
+    """TrueNAS 27 deprecates pool.scrub.scrub; zpool.scrub.run replaces it (#268)."""
+    button = _make_scrub_button(data=_TASK, key=key, pool=pool)
+    button.coordinator.supports_zpool_scrub.return_value = True
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.api.query.assert_awaited_once_with(
+        "zpool.scrub.run", {"pool_name": "tank", **params}
+    )
+    # The method switch must not change the rest of the press: only "Run
+    # scrub" marks the task RUNNING, and the pools are re-read after it.
+    if key == "scrub_run":
+        button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+    else:
+        button.coordinator.set_optimistic_running.assert_not_called()
+    assert button.coordinator.async_refresh_pools.await_count == (
+        1 if key == "scrub_run" else 2
+    )
+
+
+async def test_scrub_button_failure_raises_on_truenas_27() -> None:
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.supports_zpool_scrub.return_value = True
+    button.coordinator.api.query.return_value = None
+    button.coordinator.api.error = "middleware down"
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_failed"
+    button.coordinator.set_optimistic_running.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "pool", "action"),
+    [
+        ("scrub_run", None, "START"),
+        ("scrub_pause", _RUNNING, "PAUSE"),
+        ("scrub_resume", _PAUSED, "START"),
+        ("scrub_stop", _RUNNING, "STOP"),
+    ],
+)
+async def test_scrub_button_keeps_legacy_method_before_truenas_27(
+    key: str, pool: dict | None, action: str
+) -> None:
+    """Without zpool.scrub.run, STOP stays STOP and START has no threshold."""
+    button = _make_scrub_button(data=_TASK, key=key, pool=pool)
+    button.coordinator.supports_zpool_scrub.return_value = False
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.api.query.assert_awaited_once_with(
+        "pool.scrub.scrub", ["tank", action]
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "method"),
+    [((26, 99), "pool.scrub.scrub"), ((27, 0), "zpool.scrub.run")],
+)
+async def test_scrub_button_follows_the_real_version_gate(
+    version: tuple[int, int], method: str
+) -> None:
+    """The button reads the coordinator's own gate, not just any mock."""
+    button = _make_scrub_button(data=_TASK)
+    coordinator = button.coordinator
+    coordinator._version = version
+    coordinator._version_at_least = types.MethodType(
+        TrueNASCoordinator._version_at_least, coordinator
+    )
+    coordinator.supports_zpool_scrub = types.MethodType(
+        TrueNASCoordinator.supports_zpool_scrub, coordinator
+    )
+    coordinator.api.query.return_value = 123
+    await button.async_press()
+    assert coordinator.api.query.await_args.args[0] == method
 
 
 async def test_scrub_control_button_tolerates_stale_pools_after_action(

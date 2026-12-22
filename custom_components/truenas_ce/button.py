@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from logging import getLogger
+from typing import Any
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
@@ -21,6 +22,7 @@ from .button_types import (  # noqa: F401
 )
 from .const import (
     API_POOL_SCRUB_SCRUB,
+    API_ZPOOL_SCRUB_RUN,
     BUTTON_MIGRATION_ROLLBACK,
     BUTTON_STATISTICS_CLEANUP,
     BUTTON_SYSTEM_REFRESH,
@@ -28,7 +30,9 @@ from .const import (
     LEGACY_DOMAIN,
     MIGRATION_LEGACY_ENTRY_ID,
     SCAN_FUNCTION_SCRUB,
+    SCRUB_ACTION_CANCEL,
     SCRUB_ACTION_START,
+    SCRUB_ACTION_STOP,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
 from .entity import (
@@ -109,11 +113,13 @@ class TrueNASButton(TrueNASEntity, ButtonEntity):
 #   TrueNASPoolScrubButton
 # ---------------------------
 class TrueNASPoolScrubButton(TrueNASButton):
-    """Scrub button: sends a pool.scrub.scrub action (start/pause/resume/stop).
+    """Scrub button: sends a scrub action (start/pause/resume/stop).
 
-    pool.scrub.scrub acts on the pool by name, so it runs whether or not the
-    scheduled scrub task is enabled -- a disabled schedule only stops TrueNAS
-    from starting scrubs on its own, not a manual one (#203).
+    The action goes to pool.scrub.scrub, or to zpool.scrub.run on TrueNAS 27
+    and later, where the former is deprecated (#268). Both act on the pool by
+    name, so a scrub runs whether or not the scheduled scrub task is enabled
+    -- a disabled schedule only stops TrueNAS from starting scrubs on its own,
+    not a manual one (#203).
 
     Pause, resume and stop (#204) first check the pool's current scrub state:
     resume is START again, which on a pool without a paused scrub would
@@ -152,9 +158,8 @@ class TrueNASPoolScrubButton(TrueNASButton):
                     translation_key=f"{self.entity_description.key}_not_possible",
                     translation_placeholders={"pool": pool_name},
                 )
-        result = await self.coordinator.api.query(
-            API_POOL_SCRUB_SCRUB, [pool_name, action]
-        )
+        method, params = self._scrub_call(pool_name, action)
+        result = await self.coordinator.api.query(method, params)
         if result is None:
             raise self._scrub_failed(
                 pool_name, str(self.coordinator.api.error or "unknown error")
@@ -175,6 +180,24 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # TrueNAS already took the action, so a failed re-read is only logged;
         # the entities keep the old state until the next poll catches up.
         await self._refresh_pools()
+
+    def _scrub_call(
+        self, pool_name: str, action: str
+    ) -> tuple[str, dict[str, Any] | list[Any]]:
+        """Return the API method and parameters that send ``action`` for a pool."""
+        if not self.coordinator.supports_zpool_scrub():
+            return API_POOL_SCRUB_SCRUB, [pool_name, action]
+        # zpool.scrub.run has no STOP, only CANCEL.
+        params: dict[str, Any] = {
+            "pool_name": pool_name,
+            "action": SCRUB_ACTION_CANCEL if action == SCRUB_ACTION_STOP else action,
+        }
+        if action == SCRUB_ACTION_START:
+            # By default a START returns silently when the last scrub is newer
+            # than 35 days; the button must always start one.
+            params["threshold"] = 0
+        # A dict goes out as the method's single ``data`` argument.
+        return API_ZPOOL_SCRUB_RUN, params
 
     async def _refresh_pools(self) -> str | None:
         """Re-read the pools; return why that failed, or None if it worked."""
@@ -212,7 +235,7 @@ class TrueNASPoolScrubButton(TrueNASButton):
         """Return the pool's scrub state, or None if no scrub is on record.
 
         A resilver also reports SCANNING but cannot be paused or stopped
-        through pool.scrub.scrub, so only a scan of function SCRUB counts.
+        through the scrub API, so only a scan of function SCRUB counts.
         """
         pools = self.coordinator.data.get("pool")
         if not isinstance(pools, dict):

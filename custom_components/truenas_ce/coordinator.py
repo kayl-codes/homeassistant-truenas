@@ -2070,6 +2070,20 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._version_at_least((26, 0))
 
     # ---------------------------
+    #   supports_zpool_scrub
+    # ---------------------------
+    def supports_zpool_scrub(self) -> bool:
+        """Return True if the "zpool.scrub.run" API method is available.
+
+        TrueNAS 27.0 added "zpool.scrub.run" and deprecated "pool.scrub.scrub"
+        (#268). An unknown version keeps the deprecated method, which still
+        works on 27.0 and is the only one 25.x and 26.x have. Once TrueNAS
+        announces the removal version of "pool.scrub.scrub", an unknown
+        version must fall forward to "zpool.scrub.run" instead.
+        """
+        return self._version_at_least((27, 0), if_unknown=False)
+
+    # ---------------------------
     #   cleanup_upgrade_snapshots
     # ---------------------------
     def _snapshot_retention_days(self) -> int:

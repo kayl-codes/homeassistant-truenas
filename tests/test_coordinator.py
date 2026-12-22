@@ -380,6 +380,29 @@ def test_supports_update_run_from_25_10() -> None:
     assert coord.supports_update_run() is False
 
 
+def test_supports_zpool_scrub_from_27_0() -> None:
+    """zpool.scrub.run exists from TrueNAS 27.0 (#268)."""
+    coord = _bare_coordinator()
+    coord._version = (26, 0)
+    assert coord.supports_zpool_scrub() is False
+    coord._version = (27, 0)
+    assert coord.supports_zpool_scrub() is True
+    coord._version = (27, 1)
+    assert coord.supports_zpool_scrub() is True
+    coord._version = (26, 99)
+    assert coord.supports_zpool_scrub() is False
+    coord._version = (28, 0)
+    assert coord.supports_zpool_scrub() is True
+    coord._version = (25, 10)
+    assert coord.supports_zpool_scrub() is False
+
+
+def test_supports_zpool_scrub_keeps_legacy_method_when_version_unknown() -> None:
+    coord = _bare_coordinator()
+    coord._version = None
+    assert coord.supports_zpool_scrub() is False
+
+
 # ---------------------------
 #   rollback_possible / issue-id builders
 # ---------------------------
