@@ -31,6 +31,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 - **The `app_start` and `app_stop` actions now raise an error when TrueNAS could not start or
   stop the app**, instead of reporting success. They wait for the TrueNAS job, up to
   5 minutes. (#282, #283)
+- **The pool scrub buttons now use the current TrueNAS API on TrueNAS 27.** TrueNAS 27.0
+  deprecates `pool.scrub.scrub`; from 27.0 the buttons call its replacement
+  `zpool.scrub.run`. *Run scrub* sends a threshold of 0, so TrueNAS does not skip the scrub
+  because the last one is recent, and *Stop scrub* sends `CANCEL`. Earlier TrueNAS versions,
+  and an unreadable version, keep using `pool.scrub.scrub`. (#268)
 
 ## [2.15.0] — System Update Release Notes & Repair Cleanups
 

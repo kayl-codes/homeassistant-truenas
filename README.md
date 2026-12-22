@@ -80,6 +80,10 @@ a scrub, **Scrub state**, **Scrub progress**, **Scrub started** and **Scrub fini
 The read-only **Scrub time remaining** sensor shows TrueNAS's
 estimate, or `unknown` when the scrub is paused, not running, or has no positive estimate.
 
+The scrub buttons use `zpool.scrub.run` on TrueNAS 27 and later, where `pool.scrub.scrub` is
+deprecated, and `pool.scrub.scrub` on earlier versions or when the version is unknown. The
+buttons behave the same either way.
+
 Each pool has five read-only resilvering sensors: start time, end time, state, progress, and time
 remaining. They read the pool's current scan record and show `unknown` if there is no resilver
 record, including when a scrub replaces it. The end time is `unknown` until TrueNAS reports one.
@@ -599,6 +603,8 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
 * **The on-demand pool-scrub button has no threshold guard.** Pressing it starts a scrub immediately
   regardless of how recently the pool was last scrubbed — TrueNAS's own scheduled-scrub frequency
   setting is not checked. Use it deliberately, not as a substitute for a properly scheduled scrub.
+  On TrueNAS 27 and later the button sends a threshold of 0 for the same reason: TrueNAS would
+  otherwise skip the scrub when the last one is newer than 35 days.
 * **Container action targets aren't scoped to containers only.** `container_start` /
   `container_stop` / `container_restart` target any `binary_sensor` entity from this integration (a
   Home Assistant action-target limitation — actions can only scope by domain, not by a custom
