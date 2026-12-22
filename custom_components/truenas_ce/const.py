@@ -46,6 +46,16 @@ APP_UPDATE_JOB_TIMEOUT = 30 * 60
 # Stop the background watch for a late upgrade outcome after this long (s);
 # the coordinator keeps mirroring the job and still logs a failure.
 APP_UPDATE_LATE_WATCH_TIMEOUT = 24 * 60 * 60
+# Wait this long for an app start/stop job before reporting it as unknown (s).
+APP_ACTION_JOB_TIMEOUT = 5 * 60
+# Pauses before an app that would not start after a failed upgrade is started
+# again (s): four attempts, 15 minutes apart, then the user has to step in.
+APP_RESTART_RETRY_DELAYS: tuple[int, ...] = (15 * 60,) * 4
+# App states in which the app switch is on: there is nothing left to start.
+APP_ON_STATES: frozenset[str] = frozenset({"RUNNING", "DEPLOYING"})
+# App states in which there is nothing left to stop. A crashed app is in neither
+# set, so it shows as off and can still be both started and stopped.
+APP_OFF_STATES: frozenset[str] = frozenset({"STOPPED", "STOPPING"})
 
 ERR_CERT_VERIFY_FAILED = "certificate_verify_failed"
 ERR_HTTP_USED = "http_used"

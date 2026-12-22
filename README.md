@@ -161,6 +161,16 @@ the current state without waiting for the next poll interval.
 > and re-created on the next start) and simply become `unavailable` — this preserves their
 > history and any customisations (name, area, hidden state) across stop/start cycles.
 
+Each app also has a **switch** that starts and stops it. It is on while the app is running
+or deploying, and off while it is stopped, stopping or crashed. Turning it on starts a
+stopped or crashed app. The switch waits for the TrueNAS job (up to 5 minutes) and shows an
+error if TrueNAS could not start or stop the app.
+
+The switch and the app's binary sensor have a **Status** attribute: `running`, `deploying`
+(shown as *Starting*), `stopping`, `stopped` or `crashed` (`unknown` if TrueNAS reports no
+state). When you start or stop an app from Home Assistant, the attribute changes at once
+and stays until TrueNAS has finished the job.
+
 Each app's **Update** entity supports Home Assistant's install-progress feature: after
 starting an update, it reports the live `update_percentage` and a short status description
 while the TrueNAS upgrade job runs, and surfaces a failed/aborted job as an error instead of
@@ -185,13 +195,18 @@ application's changelog is shown as well if the app's catalog entry has one. Cus
 with only an image update have no notes.
 
 If an update fails, TrueNAS can leave the app stopped. The integration then starts the app
-again and shows a persistent notification with the TrueNAS reason. A later successful update
-dismisses it. Updates that are still running when Home Assistant restarts are picked up again;
-in that case a failure is still reported, but the app is not restarted, because its state before
-the update is unknown.
+again and shows a persistent notification with the TrueNAS reason. If starting it fails too
+(for example because of the registry's pull rate limit), the integration tries again every
+15 minutes, four times in total, and the notification says what happens next. After that you
+have to start the app yourself. It stops trying earlier as soon as the app runs again,
+somebody changed it or aborted the start in TrueNAS. These attempts are lost when Home
+Assistant or the integration is restarted. A later successful update dismisses the
+notification. Updates that are still running when Home Assistant restarts are picked up
+again; in that case a failure is still reported, but the app is not restarted, because its
+state before the update is unknown.
 
-> **Apps** is a monitored group (enabled by default). You can disable it under
-> *Settings → Devices & Services → TrueNAS → Configure → Monitored groups*.
+> Apps are a core group: they are always monitored and are not listed under *Monitored
+> groups*.
 
 ## Cloudsync
 Control and monitor status and attributes for each TrueNAS cloudsync task.

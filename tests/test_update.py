@@ -11,12 +11,14 @@ from _fakes import make_coordinator
 from homeassistant.components.update import UpdateEntityFeature
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
+from custom_components.truenas_ce.const import APP_UPDATE_LATE_WATCH_TIMEOUT
 from custom_components.truenas_ce.update import (
     _JOB_OUTCOME_UNKNOWN,
     TrueNASAppUpdate,
     TrueNASUpdate,
     _app_release_notes,
     _http_url,
+    _Restart,
     summarize_job_error,
 )
 from custom_components.truenas_ce.update_types import TrueNASUpdateEntityDescription
@@ -489,13 +491,18 @@ _FAILED_JOB = {"state": "FAILED", "error": _MIGRATION_ERROR}
 
 
 def _failing_update(
-    instance: object, start_result: object = 7, job_snapshots: list | None = None
+    instance: object,
+    start_result: object = 7,
+    job_snapshots: list | None = None,
+    start_job: dict | None = None,
 ) -> TrueNASAppUpdate:
     """App update whose upgrade job fails with the migration traceback."""
     update = _install_ready_update(job_snapshots or [_FAILED_JOB])
     update._data.update({"name": "code-server", "latest_version": "1.1.40"})
 
-    async def _query(method: str, params: object = None) -> object:
+    async def _query(method: str, params: list | None = None) -> object:
+        if method == "core.get_jobs" and params[0][0][2] != 99:
+            return [start_job or {"id": 7, "state": "SUCCESS"}]
         return {
             "app.upgrade": 99,
             "app.get_instance": instance,
@@ -531,7 +538,7 @@ async def test_failed_upgrade_restarts_stopped_app_and_notifies(
     assert _MIGRATION_REASON in message
     assert "Traceback" not in message
     assert "1.1.40" in message
-    assert "restart has been requested" in message
+    assert "has been started again" in message
     assert kwargs["title"] == "TrueNAS app update failed: code-server"
     assert kwargs["notification_id"] == "truenas_ce_app_update_failed_TrueNAS_a1"
 
@@ -709,7 +716,7 @@ async def test_late_upgrade_failure_is_reported_after_timeout(
     update.coordinator.api.query.assert_any_await("app.start", ["a1"])
     message = notifications.async_create.call_args.args[1]
     assert _MIGRATION_REASON in message
-    assert "restart has been requested" in message
+    assert "has been started again" in message
 
 
 async def test_late_upgrade_success_dismisses_failure_notification(
@@ -1517,3 +1524,461 @@ async def test_system_update_without_pending_update_does_not_fetch() -> None:
         assert await update.async_release_notes() is None
 
     fetch.assert_not_awaited()
+
+
+# ---------------------------
+#   Restart after a failed upgrade: follow the start job and try again
+# ---------------------------
+_PULL_LIMIT = "[EFAULT] You have reached your pull rate limit"
+
+
+async def test_failed_start_job_is_reported_and_retry_scheduled(
+    notifications: MagicMock,
+) -> None:
+    update = _failing_update(
+        {"state": "STOPPED"},
+        start_job={"id": 7, "state": "FAILED", "error": _PULL_LIMIT},
+    )
+    create_task = _capture_background_task(update)
+    await _install_expecting_failure(update)
+
+    message = notifications.async_create.call_args.args[1]
+    assert _PULL_LIMIT in message
+    assert "tries again in 15 minutes" in message
+    assert "has been started again" not in message
+    create_task.assert_called_once()
+    update.coordinator.async_request_refresh.assert_awaited()
+    retry = create_task.call_args.args[1]
+    update._async_retry_restart = AsyncMock()
+    await retry
+    assert update._async_retry_restart.await_args.args[1:3] == (7, _PULL_LIMIT)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [{"start_result": None}, {"start_job": {"id": 7, "state": "SUCCESS"}}],
+)
+async def test_no_retry_without_a_failed_start_job(
+    notifications: MagicMock, outcome: dict
+) -> None:
+    update = _failing_update({"state": "STOPPED"}, **outcome)
+    create_task = _capture_background_task(update)
+    await _install_expecting_failure(update)
+
+    create_task.assert_not_called()
+
+
+async def test_start_still_running_is_followed_to_its_failure(
+    notifications: MagicMock,
+) -> None:
+    update = _failing_update({"state": "STOPPED"})
+    create_task = _capture_background_task(update)
+    running = {"id": 7, "state": "RUNNING"}
+    failed = {"id": 7, "state": "FAILED", "error": _PULL_LIMIT}
+    with patch(
+        "custom_components.truenas_ce.update.async_wait_for_app_job",
+        AsyncMock(side_effect=[running, failed]),
+    ) as wait:
+        await _install_expecting_failure(update)
+        requested = notifications.async_create.call_args.args[1]
+        update._async_retry_restart = AsyncMock()
+        await create_task.call_args.args[1]
+
+    assert "restart has been requested" in requested
+    assert wait.await_args.args[2] == APP_UPDATE_LATE_WATCH_TIMEOUT
+    assert "tries again in 15 minutes" in notifications.async_create.call_args.args[1]
+    assert update._async_retry_restart.await_args.args[1:3] == (7, _PULL_LIMIT)
+
+
+@pytest.mark.parametrize("crash", [asyncio.CancelledError, ValueError])
+async def test_ended_retry_task_no_longer_promises_an_attempt(
+    notifications: MagicMock, crash: type[BaseException]
+) -> None:
+    update = _retry_update([])
+    update._async_retry_restart = AsyncMock(side_effect=crash)
+
+    with pytest.raises(crash):
+        await update._async_follow_restart(
+            "upgrade failed", "1.1.40", _Restart("", 7, _PULL_LIMIT), 0
+        )
+
+    assert "stopped trying" in notifications.async_create.call_args.args[1]
+
+
+async def test_start_job_without_outcome_is_reported_as_requested(
+    notifications: MagicMock,
+) -> None:
+    update = _failing_update({"state": "STOPPED"})
+    query = update.coordinator.api.query.side_effect
+
+    async def _job_gone(method: str, params: list | None = None) -> object:
+        if method == "core.get_jobs" and params[0][0][2] == 7:
+            return []
+        return await query(method, params)
+
+    update.coordinator.api.query.side_effect = _job_gone
+    create_task = _capture_background_task(update)
+    await _install_expecting_failure(update)
+
+    assert "restart has been requested" in notifications.async_create.call_args.args[1]
+    create_task.assert_not_called()
+
+
+def _start_job(job_id: int, state: str) -> dict:
+    return {
+        "id": job_id,
+        "method": "app.start",
+        "arguments": ["a1"],
+        "state": state,
+        "error": f"{_PULL_LIMIT} (job {job_id})",
+    }
+
+
+def _retry_update(
+    start_states: list[str | None],
+    *,
+    instance: object = None,
+    later_jobs: list[dict] | None = None,
+    job_list_readable: bool = True,
+) -> TrueNASAppUpdate:
+    """Failed start job 7; each further ``app.start`` ends as listed.
+
+    ``None`` in ``start_states`` is a start call TrueNAS rejects.
+    """
+    update = _install_ready_update([])
+    update._data["latest_version"] = "1.2.0"
+    update.coordinator.async_add_listener = MagicMock(return_value=MagicMock())
+    states = iter(start_states)
+    jobs: dict[int, dict] = {7: _start_job(7, "FAILED")}
+
+    async def _query(method: str, params: list | None = None) -> object:
+        if method == "app.get_instance":
+            return instance or {"state": "STOPPED"}
+        if method == "app.start":
+            if (state := next(states)) is None:
+                return None
+            job_id = max(jobs) + 1
+            jobs[job_id] = _start_job(job_id, state)
+            return job_id
+        assert method == "core.get_jobs"
+        _field, operator, job_id = params[0][0]
+        if operator == "=":
+            return [] if jobs[job_id]["state"] == "GONE" else [jobs[job_id]]
+        if not job_list_readable:
+            return None
+        return [*(j for i, j in jobs.items() if i >= job_id), *(later_jobs or [])]
+
+    update.coordinator.api.query = AsyncMock(side_effect=_query)
+    return update
+
+
+async def _run_retries(update: TrueNASAppUpdate) -> AsyncMock:
+    sleep = AsyncMock()
+    with patch("custom_components.truenas_ce.update.asyncio.sleep", sleep):
+        await update._async_follow_restart(
+            "upgrade failed", "1.1.40", _Restart("", 7, _PULL_LIMIT), 0
+        )
+    return sleep
+
+
+def _start_calls(update: TrueNASAppUpdate) -> int:
+    calls = update.coordinator.api.query.await_args_list
+    return sum(call.args[0] == "app.start" for call in calls)
+
+
+def _messages(notifications: MagicMock) -> list[str]:
+    return [call.args[1] for call in notifications.async_create.call_args_list]
+
+
+async def test_retry_stops_once_the_app_started(notifications: MagicMock) -> None:
+    update = _retry_update(["FAILED", "SUCCESS"])
+    sleep = await _run_retries(update)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [900, 900]
+    assert _start_calls(update) == 2
+    first, second = _messages(notifications)
+    assert "tries again in 15 minutes" in first
+    assert "has been started again" in second
+    assert "1.1.40" in second
+    assert "1.2.0" not in second
+
+
+async def test_retry_gives_up_after_the_last_attempt(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["FAILED"] * 4)
+    sleep = await _run_retries(update)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [900] * 4
+    assert _start_calls(update) == 4
+    messages = _messages(notifications)
+    assert "(job 8)" in messages[0]
+    assert "tries again in 15 minutes" in messages[1]
+    assert "start it manually" in messages[-1]
+    assert "(job 11)" in messages[-1]
+
+
+async def test_rejected_start_call_does_not_end_the_retries(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update([None, "SUCCESS"])
+    await _run_retries(update)
+
+    assert _start_calls(update) == 2
+    assert "has been started again" in _messages(notifications)[-1]
+
+
+async def test_rejected_start_call_reports_its_own_reason(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update([None, "SUCCESS"])
+    update.coordinator.api.error = "connection lost"
+    await _run_retries(update)
+
+    assert "connection lost" in _messages(notifications)[0]
+
+
+async def test_retry_with_an_unknown_start_outcome_ends_the_retries(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["GONE", "SUCCESS"])
+    await _run_retries(update)
+
+    assert _start_calls(update) == 1
+    assert "restart has been requested" in _messages(notifications)[-1]
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("RUNNING", "is running again now"), ("STOPPED", "no further attempts are made")],
+)
+async def test_retry_stops_when_the_app_was_seen_running(
+    notifications: MagicMock, state: str, expected: str
+) -> None:
+    """A start and stop by another user does not show up in the job list."""
+    update = _retry_update(["SUCCESS"], instance={"state": state})
+
+    def _add_listener(listener):
+        update._data["running"] = True
+        listener()
+        update._data["running"] = False
+        return MagicMock()
+
+    update.coordinator.async_add_listener = _add_listener
+    await _run_retries(update)
+
+    assert _start_calls(update) == 0
+    assert expected in _messages(notifications)[-1]
+
+
+async def test_newer_upgrade_outcome_silences_the_retries(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["SUCCESS"])
+
+    async def _newer_outcome(_delay: int) -> None:
+        await update._async_handle_upgrade_outcome({"state": "SUCCESS"})
+
+    with patch("custom_components.truenas_ce.update.asyncio.sleep", _newer_outcome):
+        await update._async_follow_restart(
+            "upgrade failed", "1.1.40", _Restart("", 7, _PULL_LIMIT), 0
+        )
+
+    assert _start_calls(update) == 0
+    notifications.async_create.assert_not_called()
+    notifications.async_dismiss.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "later_job",
+    [
+        {"id": 50, "method": "app.stop", "arguments": ["a1"]},
+        {"id": 50, "method": "app.upgrade", "arguments": ["a1", {}]},
+    ],
+)
+async def test_retry_leaves_an_app_alone_that_was_handled_since(
+    notifications: MagicMock, later_job: dict
+) -> None:
+    """Never start an app somebody stopped or updated after the failure."""
+    update = _retry_update(["SUCCESS"], later_jobs=[later_job])
+    await _run_retries(update)
+
+    assert _start_calls(update) == 0
+    (message,) = _messages(notifications)
+    assert "no further attempts are made" in message
+
+
+async def test_retry_leaves_a_running_app_alone(notifications: MagicMock) -> None:
+    update = _retry_update(["SUCCESS"], instance={"state": "RUNNING"})
+    sleep = await _run_retries(update)
+
+    assert sleep.await_count == 1
+    assert _start_calls(update) == 0
+    assert "is running again now" in _messages(notifications)[-1]
+
+
+@pytest.mark.parametrize("instance", [{"state": "DEPLOYING"}, "garbage"])
+async def test_retry_waits_while_the_app_state_is_unclear(
+    notifications: MagicMock, instance: object
+) -> None:
+    update = _retry_update(["SUCCESS"], instance=instance)
+    sleep = await _run_retries(update)
+
+    assert sleep.await_count == 4
+    assert _start_calls(update) == 0
+    assert "state was unclear" in _messages(notifications)[-1]
+
+
+async def test_retry_stops_when_the_app_is_gone(notifications: MagicMock) -> None:
+    update = _retry_update(["SUCCESS"])
+    update.coordinator.data["app"] = {}
+    await _run_retries(update)
+
+    update.coordinator.api.query.assert_not_awaited()
+    assert "no further attempts are made" in _messages(notifications)[-1]
+
+
+async def test_retry_does_not_start_while_the_job_list_is_unreadable(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["SUCCESS"], job_list_readable=False)
+    sleep = await _run_retries(update)
+
+    assert sleep.await_count == 4
+    assert _start_calls(update) == 0
+    assert "state was unclear" in _messages(notifications)[-1]
+
+
+async def test_newer_outcome_during_a_running_start_ends_the_retries(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["SUCCESS"])
+
+    async def _wait(*_args: object) -> dict:
+        await update._async_handle_upgrade_outcome({"state": "SUCCESS"})
+        return _start_job(7, "FAILED")
+
+    with (
+        patch("custom_components.truenas_ce.update.async_wait_for_app_job", _wait),
+        patch("custom_components.truenas_ce.update.asyncio.sleep", AsyncMock()),
+    ):
+        await update._async_follow_restart(
+            "upgrade failed", "1.1.40", _Restart("", running_job_id=7), 0
+        )
+
+    assert _start_calls(update) == 0
+    notifications.async_create.assert_not_called()
+
+
+async def test_newer_outcome_during_the_restart_is_not_overwritten(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update([])
+
+    async def _restart() -> _Restart:
+        await update._async_handle_upgrade_outcome({"state": "SUCCESS"})
+        return _Restart("restarted")
+
+    update._async_restart_after_failed_upgrade = _restart
+    await update._async_handle_upgrade_outcome({"state": "FAILED"})
+
+    notifications.async_create.assert_not_called()
+
+
+async def test_interrupted_restart_still_reports_the_failure(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update([])
+    update._async_restart_after_failed_upgrade = AsyncMock(
+        side_effect=asyncio.CancelledError
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await update._async_handle_upgrade_outcome({"state": "FAILED"})
+
+    assert "was interrupted" in notifications.async_create.call_args.args[1]
+
+
+async def test_aborted_start_job_is_not_repeated(notifications: MagicMock) -> None:
+    update = _failing_update(
+        {"state": "STOPPED"}, start_job={"id": 7, "state": "ABORTED"}
+    )
+    create_task = _capture_background_task(update)
+    await _install_expecting_failure(update)
+
+    assert "was aborted" in notifications.async_create.call_args.args[1]
+    create_task.assert_not_called()
+
+
+async def test_start_without_a_job_id_is_logged(
+    notifications: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    update = _failing_update({"state": "STOPPED"}, start_result="accepted")
+    await _install_expecting_failure(update)
+
+    assert "returned no job id" in caplog.text
+    assert "restart has been requested" in notifications.async_create.call_args.args[1]
+
+
+async def test_retry_follows_a_start_that_is_still_running(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["RUNNING", "SUCCESS"])
+    wait = AsyncMock(
+        side_effect=[
+            _start_job(8, "RUNNING"),
+            _start_job(8, "FAILED"),
+            _start_job(9, "SUCCESS"),
+        ]
+    )
+    with patch("custom_components.truenas_ce.update.async_wait_for_app_job", wait):
+        await _run_retries(update)
+
+    assert _start_calls(update) == 2
+    assert "has been started again" in _messages(notifications)[-1]
+
+
+async def test_retry_reports_a_state_that_stays_unclear(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update([], instance={"state": "DEPLOYING"})
+    await _run_retries(update)
+
+    assert _start_calls(update) == 0
+    assert "state was unclear" in _messages(notifications)[-1]
+
+
+async def test_seen_running_app_that_cannot_be_checked_is_logged(
+    notifications: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    update = _retry_update(["SUCCESS"], instance="unreadable")
+
+    def _add_listener(listener):
+        update._data["running"] = True
+        listener()
+        return MagicMock()
+
+    update.coordinator.async_add_listener = _add_listener
+    await _run_retries(update)
+
+    assert _start_calls(update) == 0
+    assert "Could not check app" in caplog.text
+
+
+async def test_outcome_during_the_restart_ends_the_followed_retries(
+    notifications: MagicMock,
+) -> None:
+    update = _retry_update(["SUCCESS"])
+    create_task = _capture_background_task(update)
+
+    async def _restart() -> _Restart:
+        await update._async_handle_upgrade_outcome({"state": "SUCCESS"})
+        return _Restart("", 7, _PULL_LIMIT)
+
+    update._async_restart_after_failed_upgrade = _restart
+    await update._async_handle_upgrade_outcome({"state": "FAILED"})
+    with patch("custom_components.truenas_ce.update.asyncio.sleep", AsyncMock()):
+        await create_task.call_args.args[1]
+
+    assert _start_calls(update) == 0
+    notifications.async_create.assert_not_called()
