@@ -287,7 +287,13 @@ async def test_scrub_run_stopped_during_the_job_is_not_shown_running() -> None:
     # The pre-check sees no running scrub; Stop cancels the new one during the wait.
     button = _make_scrub_button(data=_TASK, pool=_FINISHED)
     button.coordinator.api.query.return_value = 123
+    _stop_during_the_job(button, new_start="2026-12-22T12:53:13Z")
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_not_called()
 
+
+def _stop_during_the_job(button: TrueNASPoolScrubButton, *, new_start: str) -> None:
+    """Make the re-read after the job show the scrub just started as CANCELED."""
     rereads = 0
 
     async def refresh() -> None:
@@ -295,11 +301,40 @@ async def test_scrub_run_stopped_during_the_job_is_not_shown_running() -> None:
         nonlocal rereads
         rereads += 1
         if rereads == 2:
-            button.coordinator.data["pool"]["guid1"]["scrub_state"] = "CANCELED"
+            pool = button.coordinator.data["pool"]["guid1"]
+            pool["scrub_state"] = "CANCELED"
+            pool["scrub_start"] = new_start
 
     button.coordinator.async_refresh_pools.side_effect = refresh
+
+
+async def test_scrub_run_after_a_canceled_scrub_is_stopped_during_the_job() -> None:
+    """The new scrub counts as stopped by its own start time, not by CANCELED."""
+    canceled = {"scan_function": "SCRUB", "scrub_state": "CANCELED"}
+    button = _make_scrub_button(
+        data=_TASK, pool={**canceled, "scrub_start": "2026-12-22T11:00:00Z"}
+    )
+    button.coordinator.api.query.return_value = 123
+    _stop_during_the_job(button, new_start="2026-12-22T12:53:13Z")
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_not_called()
+
+
+async def test_scrub_run_after_a_canceled_scrub_shows_running_on_a_stale_reread() -> (
+    None
+):
+    """A re-read that still shows the old CANCELED scrub must not hide the start."""
+    button = _make_scrub_button(
+        data=_TASK,
+        pool={
+            "scan_function": "SCRUB",
+            "scrub_state": "CANCELED",
+            "scrub_start": "2026-12-22T11:00:00Z",
+        },
+    )
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
 
 
 async def test_scrub_run_shows_running_when_the_reread_still_shows_the_old_state() -> (
