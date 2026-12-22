@@ -66,10 +66,12 @@ statistics. It shows `unknown` when TrueNAS reports no capacity, for example for
 Each pool also exposes **scrub controls** (start, pause, resume, stop) as buttons
 and **scrub diagnostics** (state, progress, start/end timestamps, errors) as sensors.
 
-The scrub buttons belong to the pool's scrub task, so a pool without one gets none. **Pause**,
-**Resume** and **Stop** read the pool again first and only act when the scrub is in a matching
-state (for example, Resume needs a paused scrub); otherwise Home Assistant shows an error and
-nothing is sent to TrueNAS. A change made elsewhere (for example in the TrueNAS web UI) between
+The scrub buttons belong to the pool's scrub task, so a pool without one gets none. **Run scrub**,
+**Pause**, **Resume** and **Stop** read the pool again first and only act when the scrub is in a
+matching state (Run scrub refuses while a scrub runs or is paused, Resume needs a paused scrub);
+otherwise Home Assistant shows an error and nothing is sent to TrueNAS. After the action is sent,
+the button follows the TrueNAS job of that action: if the job fails, the button shows TrueNAS's
+reason as an error. A change made elsewhere (for example in the TrueNAS web UI) between
 that check and the action cannot be caught: if the scrub was stopped there in that moment, Resume
 starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
@@ -600,6 +602,10 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
   can be missed if it starts and ends inside one poll interval. The persistent end state always
   matches TrueNAS's own WebUI; only interim progress can be missed if it's fast enough. Lowering the
   poll interval (see [Options](#options)) reduces the chance of missing it.
+* **A scrub action's job is followed for at most 10 seconds.** A job still running after that counts
+  as accepted, and a later failure of that job is not reported. On TrueNAS 27.0.1 the scrub jobs
+  finished within seconds; how long `pool.scrub.scrub` jobs run on TrueNAS 25.x and 26.x is not yet
+  verified, and on large pools on mechanical disks they can take longer than 10 seconds.
 * **The on-demand pool-scrub button has no threshold guard.** Pressing it starts a scrub immediately
   regardless of how recently the pool was last scrubbed — TrueNAS's own scheduled-scrub frequency
   setting is not checked. Use it deliberately, not as a substitute for a properly scheduled scrub.

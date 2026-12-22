@@ -36,6 +36,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   `zpool.scrub.run`. *Run scrub* sends a threshold of 0, so TrueNAS does not skip the scrub
   because the last one is recent, and *Stop scrub* sends `CANCEL`. Earlier TrueNAS versions,
   and an unreadable version, keep using `pool.scrub.scrub`. (#268)
+- **A failed pool scrub is reported, and Run scrub is refused while a scrub runs or is paused.**
+  The scrub buttons follow the TrueNAS job of their action. If the job fails, the button shows
+  TrueNAS's reason instead of reporting success. *Run scrub* refuses while a scrub runs or is
+  paused, so stop the scrub first. Waiting for the job no longer holds the scrub lock, so Stop or
+  Pause is not held up by it. (#287, #289)
 
 ## [2.15.0] — System Update Release Notes & Repair Cleanups
 
