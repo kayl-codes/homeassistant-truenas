@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import SECRET_SCRUB_FILTER
+from .app_jobs import async_wait_for_app_job, summarize_job_error
 from .button_types import (  # noqa: F401
     SENSOR_SERVICES,
     SENSOR_TYPES,
@@ -23,6 +24,7 @@ from .button_types import (  # noqa: F401
 from .const import (
     API_POOL_SCRUB_SCRUB,
     API_ZPOOL_SCRUB_RUN,
+    APP_UPDATE_JOB_ACTIVE_STATES,
     BUTTON_MIGRATION_ROLLBACK,
     BUTTON_STATISTICS_CLEANUP,
     BUTTON_SYSTEM_REFRESH,
@@ -33,6 +35,7 @@ from .const import (
     SCRUB_ACTION_CANCEL,
     SCRUB_ACTION_START,
     SCRUB_ACTION_STOP,
+    SCRUB_JOB_TIMEOUT,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
 from .entity import (
@@ -146,12 +149,16 @@ class TrueNASPoolScrubButton(TrueNASButton):
         """Check the scrub state if this button needs one, then send its action."""
         action = self.entity_description.scrub_action
         required_states = self.entity_description.scrub_states
-        if required_states:
+        blocked_states = self.entity_description.scrub_blocked_states
+        if required_states or blocked_states:
             # Check the current state, not the last poll's (see
             # coordinator.async_refresh_pools).
             if (error := await self._refresh_pools()) is not None:
                 raise self._scrub_failed(pool_name, error)
-            if self._scrub_state(pool_name) not in required_states:
+            state = self._scrub_state(pool_name)
+            if (required_states and state not in required_states) or (
+                state in blocked_states
+            ):
                 # One message per button, e.g. "scrub_pause_not_possible".
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -170,6 +177,7 @@ class TrueNASPoolScrubButton(TrueNASButton):
             action,
             pool_name,
         )
+        await self._follow_scrub_job(pool_name, result)
         # Only "Run scrub" marks the task RUNNING; resume is a START too, but
         # continues the paused scrub rather than starting a run.
         if action == SCRUB_ACTION_START and not required_states:
@@ -180,6 +188,30 @@ class TrueNASPoolScrubButton(TrueNASButton):
         # TrueNAS already took the action, so a failed re-read is only logged;
         # the entities keep the old state until the next poll catches up.
         await self._refresh_pools()
+
+    async def _follow_scrub_job(self, pool_name: str, job_id: object) -> None:
+        """Raise if the job of the scrub action failed.
+
+        TrueNAS returns a job id once it accepted the call, so a failure (for
+        example a start while a scrub already runs) only shows in the job. A job
+        that is still active after ``SCRUB_JOB_TIMEOUT`` s, or whose outcome
+        cannot be read, counts as accepted.
+        """
+        if not isinstance(job_id, int) or isinstance(job_id, bool):
+            return
+        job = await async_wait_for_app_job(
+            self.coordinator.api, job_id, SCRUB_JOB_TIMEOUT, label="scrub job"
+        )
+        if job is None:
+            return
+        state = job.get("state")
+        if not isinstance(state, str) or state in APP_UPDATE_JOB_ACTIVE_STATES:
+            return
+        if state != "SUCCESS":
+            raise self._scrub_failed(
+                pool_name,
+                summarize_job_error(job.get("error")) or state,
+            )
 
     def _scrub_call(
         self, pool_name: str, action: str

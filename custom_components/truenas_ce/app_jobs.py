@@ -87,9 +87,14 @@ def _exception_message(line: str) -> str | None:
 
 
 async def async_wait_for_app_job(
-    api: TrueNASAPI, job_id: int, max_wait: int = APP_ACTION_JOB_TIMEOUT
+    api: TrueNASAPI,
+    job_id: int,
+    max_wait: int = APP_ACTION_JOB_TIMEOUT,
+    label: str = "app job",
 ) -> dict[str, Any] | None:
     """Poll a job until it ends and return it.
+
+    ``label`` names the job in log messages.
 
     A job that is still active after ``max_wait`` s is returned in that state.
     Returns ``None`` if TrueNAS no longer reports the job or cannot be asked;
@@ -101,7 +106,7 @@ async def async_wait_for_app_job(
         jobs = await api.query(_GET_JOBS, params=[[["id", "=", job_id]]])
         if isinstance(jobs, list):
             if not jobs or not isinstance(jobs[0], dict):
-                _LOGGER.warning("TrueNAS no longer reports app job %s", job_id)
+                _LOGGER.warning("TrueNAS no longer reports %s %s", label, job_id)
                 return None
             job = jobs[0]
             if job.get("state") not in APP_UPDATE_JOB_ACTIVE_STATES:
@@ -111,7 +116,7 @@ async def async_wait_for_app_job(
         await asyncio.sleep(APP_UPDATE_JOB_POLL_INTERVAL)
     if job is None:
         _LOGGER.warning(
-            "Could not read app job %s: %s", job_id, api.error or "invalid response"
+            "Could not read %s %s: %s", label, job_id, api.error or "invalid response"
         )
     return job
 

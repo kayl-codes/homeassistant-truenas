@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "No se puede reanudar el scrub del pool {pool}: no hay ningún scrub en pausa."
         },
+        "scrub_run_not_possible": {
+            "message": "No se puede iniciar un scrub en el pool {pool}: ya hay un scrub en curso o en pausa. Deténlo primero."
+        },
         "scrub_stop_not_possible": {
             "message": "No se puede detener el scrub del pool {pool}: no hay ningún scrub en curso ni en pausa."
         },

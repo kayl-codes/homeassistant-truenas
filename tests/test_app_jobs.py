@@ -58,6 +58,17 @@ async def test_wait_says_why_the_outcome_is_unknown(
     assert logged in caplog.text
 
 
+async def test_wait_names_the_job_with_the_given_label(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with patch(
+        "custom_components.truenas_ce.app_jobs.monotonic", side_effect=[0, 10_000]
+    ):
+        assert await async_wait_for_app_job(_api([]), 5, label="scrub job") is None
+    assert "no longer reports scrub job 5" in caplog.text
+    assert "app job" not in caplog.text
+
+
 _OWN = {"id": 7, "method": "app.start", "arguments": ["a1"]}
 
 

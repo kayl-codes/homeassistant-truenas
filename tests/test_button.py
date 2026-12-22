@@ -6,6 +6,7 @@ import asyncio
 import json
 import types
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from _fakes import make_coordinator
@@ -22,7 +23,7 @@ from custom_components.truenas_ce.button_types import (
     SENSOR_TYPES,
     TrueNASButtonEntityDescription,
 )
-from custom_components.truenas_ce.const import DOMAIN
+from custom_components.truenas_ce.const import DOMAIN, SCRUB_JOB_TIMEOUT
 from custom_components.truenas_ce.coordinator import TrueNASCoordinator
 
 _RUN_DESC = TrueNASButtonEntityDescription(
@@ -70,6 +71,23 @@ def _make_scrub_button(
     return TrueNASPoolScrubButton(coordinator, desc, "t1")
 
 
+_TASK = {"pool_name": "tank", "id": 5, "enabled": True}
+_RUNNING = {"scan_function": "SCRUB", "scrub_state": "SCANNING", "scrub_pause": None}
+_PAUSED = {**_RUNNING, "scrub_pause": "2026-10-25T21:00:00Z"}
+_FINISHED = {"scan_function": "SCRUB", "scrub_state": "FINISHED"}
+_RESILVERING = {**_RUNNING, "scan_function": "RESILVER"}
+
+
+@pytest.fixture(autouse=True)
+def _scrub_job(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Let the job of a scrub action end with SUCCESS, without polling."""
+    wait = AsyncMock(return_value={"id": 123, "state": "SUCCESS"})
+    monkeypatch.setattr(
+        "custom_components.truenas_ce.button.async_wait_for_app_job", wait
+    )
+    return wait
+
+
 async def test_scrub_button_missing_pool_name_skips() -> None:
     button = _make_scrub_button(data={"id": 1, "enabled": True})
     await button.async_press()
@@ -95,8 +113,8 @@ async def test_scrub_button_success_sets_optimistic_running() -> None:
         "pool.scrub.scrub", ["tank", "START"]
     )
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
-    # "Run scrub" has no state check: one pool refresh, after the action.
-    button.coordinator.async_refresh_pools.assert_awaited_once()
+    # "Run scrub" checks that no scrub runs, then re-reads the pool after the start.
+    assert button.coordinator.async_refresh_pools.await_count == 2
 
 
 async def test_scrub_button_failure_raises() -> None:
@@ -114,11 +132,152 @@ async def test_scrub_button_failure_raises() -> None:
     }
 
 
-_TASK = {"pool_name": "tank", "id": 5, "enabled": True}
-_RUNNING = {"scan_function": "SCRUB", "scrub_state": "SCANNING", "scrub_pause": None}
-_PAUSED = {**_RUNNING, "scrub_pause": "2026-10-25T21:00:00Z"}
-_FINISHED = {"scan_function": "SCRUB", "scrub_state": "FINISHED"}
-_RESILVERING = {**_RUNNING, "scan_function": "RESILVER"}
+async def test_scrub_button_waits_for_the_job(_scrub_job: AsyncMock) -> None:
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    _scrub_job.assert_awaited_once_with(
+        button.coordinator.api, 123, SCRUB_JOB_TIMEOUT, label="scrub job"
+    )
+
+
+@pytest.mark.parametrize("state", ["FAILED", "ABORTED"])
+async def test_scrub_button_failed_job_raises(
+    state: str, _scrub_job: AsyncMock
+) -> None:
+    _scrub_job.return_value = {
+        "id": 123,
+        "state": state,
+        "error": "[EBUSY] A scrub is already running",
+    }
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_failed"
+    assert exc_info.value.translation_placeholders["error"] == (
+        "[EBUSY] A scrub is already running"
+    )
+    # Nothing started, so the task must not show RUNNING; only the state check
+    # read the pools.
+    button.coordinator.set_optimistic_running.assert_not_called()
+    button.coordinator.async_refresh_pools.assert_awaited_once()
+
+
+async def test_scrub_button_failed_job_without_error_names_the_state(
+    _scrub_job: AsyncMock,
+) -> None:
+    _scrub_job.return_value = {"id": 123, "state": "FAILED", "error": None}
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_placeholders["error"] == "FAILED"
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        None,
+        {"id": 123, "state": "WAITING"},
+        {"id": 123, "state": "RUNNING"},
+        {"id": 123},
+    ],
+)
+async def test_scrub_button_accepts_a_job_with_unknown_outcome(
+    job: dict | None, _scrub_job: AsyncMock
+) -> None:
+    """A job still running, or no longer readable, is not an error."""
+    _scrub_job.return_value = job
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+    assert button.coordinator.async_refresh_pools.await_count == 2
+
+
+async def test_scrub_button_failed_job_error_is_summarised(
+    _scrub_job: AsyncMock,
+) -> None:
+    error = (
+        "[EFAULT] scrub failed\nTraceback (most recent call last):\n"
+        '  File "x.py", line 1, in run\nValueError: scrub busy'
+    )
+    _scrub_job.return_value = {"id": 123, "state": "FAILED", "error": error}
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_placeholders["error"] == (
+        "[EFAULT] scrub failed: scrub busy"
+    )
+
+
+async def test_scrub_button_follows_job_id_zero(_scrub_job: AsyncMock) -> None:
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 0
+    await button.async_press()
+    _scrub_job.assert_awaited_once()
+
+
+@pytest.mark.parametrize("result", ["ok", True, 1.5])
+async def test_scrub_button_without_a_job_id_skips_the_job(
+    result: object, _scrub_job: AsyncMock
+) -> None:
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = result
+    await button.async_press()
+    _scrub_job.assert_not_awaited()
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
+async def test_scrub_control_button_failed_job_raises(_scrub_job: AsyncMock) -> None:
+    _scrub_job.return_value = {"id": 123, "state": "FAILED", "error": "boom"}
+    button = _make_scrub_button(data=_TASK, key="scrub_pause", pool=_RUNNING)
+    button.coordinator.api.query.return_value = 123
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_placeholders["error"] == "boom"
+    # Only the state check re-read the pools; the failed action did not.
+    button.coordinator.async_refresh_pools.assert_awaited_once()
+
+
+@pytest.mark.parametrize("pool", [_RUNNING, _PAUSED])
+async def test_scrub_run_button_refuses_while_a_scrub_runs_or_is_paused(
+    pool: dict,
+) -> None:
+    """A running or paused scrub must be stopped before a new one starts."""
+    button = _make_scrub_button(data=_TASK, pool=pool)
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "scrub_run_not_possible"
+    assert exc_info.value.translation_placeholders == {"pool": "tank"}
+    button.coordinator.api.query.assert_not_awaited()
+    button.coordinator.set_optimistic_running.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "pool",
+    [_FINISHED, _RESILVERING, {"scan_function": "SCRUB", "scrub_state": "CANCELED"}],
+)
+async def test_scrub_run_button_starts_when_no_scrub_runs(pool: dict) -> None:
+    button = _make_scrub_button(data=_TASK, pool=pool)
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.api.query.assert_awaited_once_with(
+        "pool.scrub.scrub", ["tank", "START"]
+    )
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
+async def test_scrub_run_button_refuses_when_the_pools_cannot_be_read() -> None:
+    button = _make_scrub_button(data=_TASK, pool=_FINISHED)
+    button.coordinator.async_refresh_pools.side_effect = RuntimeError("boom")
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_failed"
+    button.coordinator.api.query.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -243,14 +402,15 @@ async def test_scrub_run_button_tolerates_failed_refresh_after_start() -> None:
     """Run scrub: a failed re-read after the start still marks the task RUNNING."""
     button = _make_scrub_button(data=_TASK)
     button.coordinator.api.query.return_value = 123
-    button.coordinator.async_refresh_pools.side_effect = TimeoutError
+    # The check before the start works, the re-read after it fails.
+    button.coordinator.async_refresh_pools.side_effect = [None, TimeoutError]
     await button.async_press()
     button.coordinator.api.query.assert_awaited_once_with(
         "pool.scrub.scrub", ["tank", "START"]
     )
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
     # The re-read ran and failed; the press still succeeded.
-    button.coordinator.async_refresh_pools.assert_awaited_once()
+    assert button.coordinator.async_refresh_pools.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -283,9 +443,8 @@ async def test_scrub_button_uses_zpool_scrub_run_on_truenas_27(
         button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
     else:
         button.coordinator.set_optimistic_running.assert_not_called()
-    assert button.coordinator.async_refresh_pools.await_count == (
-        1 if key == "scrub_run" else 2
-    )
+    # "Run scrub" checks too, so every button reads the pools twice.
+    assert button.coordinator.async_refresh_pools.await_count == 2
 
 
 async def test_scrub_button_failure_raises_on_truenas_27() -> None:
@@ -444,8 +603,12 @@ def test_scrub_control_messages_exist() -> None:
             Path(__file__).parents[1] / "custom_components/truenas_ce/strings.json"
         ).read_text(encoding="utf-8")
     )
-    checked = [d.key for d in _SCRUB_DESCRIPTIONS.values() if d.scrub_states]
-    assert checked == ["scrub_pause", "scrub_resume", "scrub_stop"]
+    checked = [
+        d.key
+        for d in _SCRUB_DESCRIPTIONS.values()
+        if d.scrub_states or d.scrub_blocked_states
+    ]
+    assert checked == ["scrub_run", "scrub_pause", "scrub_resume", "scrub_stop"]
     for key in checked:
         assert f"{key}_not_possible" in strings["exceptions"]
 
