@@ -215,6 +215,9 @@ SCRUB_ACTION_PAUSE = "PAUSE"
 SCRUB_ACTION_STOP = "STOP"
 # zpool.scrub.run has no STOP; it cancels the scrub instead.
 SCRUB_ACTION_CANCEL = "CANCEL"
+# Seconds a scrub button waits for the job of its action. zpool.scrub.run jobs
+# end within seconds; a job still active after that is accepted, not an error.
+SCRUB_JOB_TIMEOUT = 10
 # Scan functions as reported in pool.query's scan.function.
 SCAN_FUNCTION_RESILVER = "RESILVER"
 SCAN_FUNCTION_SCRUB = "SCRUB"

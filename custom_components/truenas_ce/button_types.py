@@ -33,9 +33,12 @@ class TrueNASButtonEntityDescription(ButtonEntityDescription, TrueNASEntityDescr
     func: str = "TrueNASButton"
     # Scrub buttons only: the scrub action to send (pool.scrub.scrub or, on
     # TrueNAS 27+, zpool.scrub.run), and the pool scrub states it applies to
-    # (empty = no check, e.g. "Run scrub").
+    # (empty = no such requirement, e.g. "Run scrub").
     scrub_action: str = SCRUB_ACTION_START
     scrub_states: tuple[str, ...] = ()
+    # Pool scrub states in which the button refuses to act ("Run scrub" while a
+    # scrub runs or is paused: stop it first).
+    scrub_blocked_states: tuple[str, ...] = ()
 
 
 SENSOR_TYPES: tuple[TrueNASButtonEntityDescription, ...] = (
@@ -94,6 +97,7 @@ SENSOR_TYPES: tuple[TrueNASButtonEntityDescription, ...] = (
     TrueNASButtonEntityDescription(
         key="scrub_run",
         translation_key="scrub_run",
+        scrub_blocked_states=(SCRUB_STATE_SCANNING, SCRUB_STATE_PAUSED),
         ha_group="Pools",
         data_path="scrub",
         data_name="pool_name",

@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "Der Scrub auf Pool {pool} kann nicht fortgesetzt werden: Es ist kein Scrub pausiert."
         },
+        "scrub_run_not_possible": {
+            "message": "Auf Pool {pool} kann kein Scrub gestartet werden: Es läuft oder pausiert bereits ein Scrub. Stoppe ihn zuerst."
+        },
         "scrub_stop_not_possible": {
             "message": "Der Scrub auf Pool {pool} kann nicht gestoppt werden: Es läuft kein Scrub und keiner ist pausiert."
         },

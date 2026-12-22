@@ -208,6 +208,9 @@
         "scrub_resume_not_possible": {
             "message": "Cannot resume the scrub on pool {pool}: no scrub is paused."
         },
+        "scrub_run_not_possible": {
+            "message": "Cannot start a scrub on pool {pool}: a scrub is already running or paused. Stop it first."
+        },
         "scrub_stop_not_possible": {
             "message": "Cannot stop the scrub on pool {pool}: no scrub is running or paused."
         },
