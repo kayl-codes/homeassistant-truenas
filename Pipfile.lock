@@ -16,12 +16,12 @@
     "default": {
         "aiotruenas": {
             "hashes": [
-                "sha256:08a8be9632caedb142986de024e9aec414015d71c1cb12b32697aef2717e7e86",
-                "sha256:92f86bc6d51ebec6a6ec820f0ec671e7eab4bcd37da48d1521c13d6e8a342008"
+                "sha256:54a8a1d2e6cf988b0cfd393ef6b1c96e6b2216113959cc0f282f45b217830dd6",
+                "sha256:b25ef64273fac09cf950d72ecf6d02180bffd58f4343e44cad1923fc670fa4e8"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.13'",
-            "version": "==1.11.0"
+            "version": "==1.11.1"
         },
         "websockets": {
             "hashes": [
