@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import types
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -335,6 +336,69 @@ async def test_scrub_run_after_a_canceled_scrub_shows_running_on_a_stale_reread(
     button.coordinator.api.query.return_value = 123
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
+async def test_scrub_run_that_already_finished_is_not_overridden_by_running() -> None:
+    """A re-read showing the new scrub FINISHED must not be replaced by RUNNING."""
+    button = _make_scrub_button(
+        data=_TASK,
+        pool={"scan_function": "SCRUB", "scrub_state": "FINISHED"},
+    )
+    button.coordinator.api.query.return_value = 123
+
+    def refresh_shows_new_finished_scrub() -> None:
+        pool = button.coordinator.data["pool"]["guid1"]
+        pool["scrub_start"] = "2026-12-22T12:53:13Z"
+
+    _set_refresh_side_effect(button, after_second=refresh_shows_new_finished_scrub)
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_not_called()
+
+
+async def test_scrub_run_with_a_stale_finished_reread_still_shows_running() -> None:
+    """A FINISHED re-read with the start from before the press is stale: RUNNING."""
+    button = _make_scrub_button(
+        data=_TASK,
+        pool={
+            "scan_function": "SCRUB",
+            "scrub_state": "FINISHED",
+            "scrub_start": "2026-12-22T11:00:00Z",
+        },
+    )
+    button.coordinator.api.query.return_value = 123
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
+async def test_scrub_run_with_a_scanning_reread_on_a_new_start_is_running() -> None:
+    """A SCANNING scrub is the start, even when its start time differs."""
+    # The pre-check must see no scrub, so the new scrub appears after the job.
+    button = _make_scrub_button(data=_TASK, pool=_FINISHED)
+    button.coordinator.api.query.return_value = 123
+
+    def refresh_shows_new_scanning_scrub() -> None:
+        pool = button.coordinator.data["pool"]["guid1"]
+        pool["scrub_state"] = "SCANNING"
+        pool["scrub_start"] = "2026-12-22T12:53:13Z"
+
+    _set_refresh_side_effect(button, after_second=refresh_shows_new_scanning_scrub)
+    await button.async_press()
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
+def _set_refresh_side_effect(
+    button: TrueNASPoolScrubButton, *, after_second: Callable[[], None]
+) -> None:
+    """Run ``after_second`` on the re-read that follows the job (the second read)."""
+    rereads = 0
+
+    async def refresh() -> None:
+        nonlocal rereads
+        rereads += 1
+        if rereads == 2:
+            after_second()
+
+    button.coordinator.async_refresh_pools.side_effect = refresh
 
 
 _OLD_CANCELED = {

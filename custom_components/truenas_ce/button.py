@@ -36,7 +36,7 @@ from .const import (
     SCRUB_ACTION_START,
     SCRUB_ACTION_STOP,
     SCRUB_JOB_TIMEOUT,
-    SCRUB_STATE_CANCELED,
+    SCRUB_STATE_SCANNING,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
 from .entity import (
@@ -203,25 +203,34 @@ class TrueNASPoolScrubButton(TrueNASButton):
         refresh_error = await self._refresh_pools()
         # Only "Run scrub" marks the task RUNNING; resume is a START too, but
         # continues the paused scrub rather than starting a run. If the job
-        # could not be read, the re-read shows the real state instead. A scrub
-        # stopped while the job was followed (not held by the lock) must not
-        # be shown as running. A failed re-read says nothing, so the start
-        # counts. So does a CANCELED that is still the scrub from before the
-        # start: only a CANCELED scrub with a new start time was started by
-        # this press and stopped since.
+        # could not be read, the re-read shows the real state instead. A failed
+        # re-read says nothing, so the start counts.
         if (
             action == SCRUB_ACTION_START
             and not required_states
             and outcome_known
             and (
                 refresh_error is not None
-                or self._scrub_state(pool_name) != SCRUB_STATE_CANCELED
-                or self._scrub_start(pool_name) == start_before
+                or self._re_read_is_stale(pool_name, start_before)
             )
         ):
             self.coordinator.set_optimistic_running(
                 self.entity_description.data_path or "", task_id
             )
+
+    def _re_read_is_stale(self, pool_name: str, start_before: object) -> bool:
+        """Whether the re-read does not show the press's own result yet.
+
+        A scrub not on record yet, or one still scanning, is the start. So is
+        a re-read that still holds the scrub from before the press, because
+        TrueNAS has not updated it yet. Any other state with a different start
+        time is what TrueNAS reports, and must not be overridden. Without any
+        start time, the two cannot be told apart, so the start counts.
+        """
+        state = self._scrub_state(pool_name)
+        if state in (None, SCRUB_STATE_SCANNING):
+            return True
+        return self._scrub_start(pool_name) == start_before
 
     async def _follow_scrub_job(self, pool_name: str, job_id: object) -> bool:
         """Follow the job of a scrub action; return False if its outcome is unknown.
