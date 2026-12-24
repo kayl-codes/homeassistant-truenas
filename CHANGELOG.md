@@ -48,7 +48,14 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   scrub task is shown as running until the next poll. That now only holds while the pool still
   reports the scrub from before the press. If the pool already reports a finished or canceled
   scrub that cannot be matched to the press, because its start time is unreadable, the real state
-  is kept instead of `RUNNING`. (#297)
+  is kept instead of `RUNNING`. The same goes for a scrub that was stopped while *Run scrub*
+  still followed its job, or that already finished before the re-read. (#290, #291, #292, #297)
+- **A scrub TrueNAS accepted but whose result could not be read is reported.** After the scrub
+  buttons send an action, the integration looks up its TrueNAS job. If that lookup fails, the
+  pools are read again and the button shows an error that says the result is unknown (with the
+  lookup error) instead of success. Check the pool's scrub state before pressing again. A job
+  TrueNAS no longer reports stays an unknown outcome without an error, as before, and a reply
+  without a usable job id counts as sent and logs a warning. (#294)
 - **The TrueNAS device link is built safely from the configured host.** A host Home Assistant
   cannot turn into a valid web address, such as a bare IPv6 address from an older entry or a
   port that is not a number, made the device registration fail. The link is now built with

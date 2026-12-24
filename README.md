@@ -71,7 +71,9 @@ The scrub buttons belong to the pool's scrub task, so a pool without one gets no
 matching state (Run scrub refuses while a scrub runs or is paused, Resume needs a paused scrub);
 otherwise Home Assistant shows an error and nothing is sent to TrueNAS. After the action is sent,
 the button follows the TrueNAS job of that action: if the job fails, the button shows TrueNAS's
-reason as an error. A change made elsewhere (for example in the TrueNAS web UI) between
+reason as an error. If TrueNAS accepted the action but the job could not be looked up, the
+button shows an error that the result is unknown instead of success; check the scrub state before
+pressing again. A change made elsewhere (for example in the TrueNAS web UI) between
 that check and the action cannot be caught: if the scrub was stopped there in that moment, Resume
 starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
