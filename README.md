@@ -66,10 +66,14 @@ statistics. It shows `unknown` when TrueNAS reports no capacity, for example for
 Each pool also exposes **scrub controls** (start, pause, resume, stop) as buttons
 and **scrub diagnostics** (state, progress, start/end timestamps, errors) as sensors.
 
-The scrub buttons belong to the pool's scrub task, so a pool without one gets none. **Pause**,
-**Resume** and **Stop** read the pool again first and only act when the scrub is in a matching
-state (for example, Resume needs a paused scrub); otherwise Home Assistant shows an error and
-nothing is sent to TrueNAS. A change made elsewhere (for example in the TrueNAS web UI) between
+The scrub buttons belong to the pool's scrub task, so a pool without one gets none. **Run scrub**,
+**Pause**, **Resume** and **Stop** read the pool again first and only act when the scrub is in a
+matching state (Run scrub refuses while a scrub runs or is paused, Resume needs a paused scrub);
+otherwise Home Assistant shows an error and nothing is sent to TrueNAS. After the action is sent,
+the button follows the TrueNAS job of that action: if the job fails, the button shows TrueNAS's
+reason as an error. If TrueNAS accepted the action but the job could not be looked up, the
+button shows an error that the result is unknown instead of success; check the scrub state before
+pressing again. A change made elsewhere (for example in the TrueNAS web UI) between
 that check and the action cannot be caught: if the scrub was stopped there in that moment, Resume
 starts a new scrub. The
 **Scrub state** sensor shows `PAUSED` for a paused scrub (TrueNAS itself keeps reporting
@@ -79,6 +83,10 @@ a scrub, **Scrub state**, **Scrub progress**, **Scrub started** and **Scrub fini
 `unknown`, and the pool's `scrub_*` attributes are left out.
 The read-only **Scrub time remaining** sensor shows TrueNAS's
 estimate, or `unknown` when the scrub is paused, not running, or has no positive estimate.
+
+The scrub buttons use `zpool.scrub.run` on TrueNAS 27 and later, where `pool.scrub.scrub` is
+deprecated, and `pool.scrub.scrub` on earlier versions or when the version is unknown. The
+buttons behave the same either way.
 
 Each pool has five read-only resilvering sensors: start time, end time, state, progress, and time
 remaining. They read the pool's current scan record and show `unknown` if there is no resilver
@@ -178,7 +186,7 @@ Apps can be watched under [Options](#options). A watched app that stops or crash
 * **Report only** (every app, by default): the integration raises a repair with a *Start app* fix and sends a push to the notify services you choose. The push has a *Start app* button.
 * **Start automatically**: the integration starts the app again, up to three times, one minute apart. If it still does not run, the repair changes to *could not be started* and an urgent push is sent. The integration tries again only after the app has run by itself.
 
-The watchdog does not act while an app update, the restart after a failed update, or a start or stop from Home Assistant is running. An app stopped by hand is started again while it is watched, so remove it from the lists to stop it for good.
+The watchdog does not act while an app update, the restart after a failed update, or a start or stop from Home Assistant is running. An app in the start-automatically list that is stopped by hand is started again, so remove it from that list to stop it for good. The repair and the push are not kept across a Home Assistant restart: an app that is still stopped is reported again after the restart.
 
 Each app's **Update** entity supports Home Assistant's install-progress feature: after
 starting an update, it reports the live `update_percentage` and a short status description
@@ -606,9 +614,15 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
   can be missed if it starts and ends inside one poll interval. The persistent end state always
   matches TrueNAS's own WebUI; only interim progress can be missed if it's fast enough. Lowering the
   poll interval (see [Options](#options)) reduces the chance of missing it.
+* **A scrub action's job is followed for at most 10 seconds.** A job still running after that counts
+  as accepted, and a later failure of that job is not reported. On TrueNAS 27.0.1 the scrub jobs
+  finished within seconds; how long `pool.scrub.scrub` jobs run on TrueNAS 25.x and 26.x is not yet
+  verified, and on large pools on mechanical disks they can take longer than 10 seconds.
 * **The on-demand pool-scrub button has no threshold guard.** Pressing it starts a scrub immediately
   regardless of how recently the pool was last scrubbed — TrueNAS's own scheduled-scrub frequency
   setting is not checked. Use it deliberately, not as a substitute for a properly scheduled scrub.
+  On TrueNAS 27 and later the button sends a threshold of 0 for the same reason: TrueNAS would
+  otherwise skip the scrub when the last one is newer than 35 days.
 * **Container action targets aren't scoped to containers only.** `container_start` /
   `container_stop` / `container_restart` target any `binary_sensor` entity from this integration (a
   Home Assistant action-target limitation — actions can only scope by domain, not by a custom

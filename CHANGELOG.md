@@ -18,22 +18,50 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
 - **A switch per app.** Each TrueNAS app gets a switch that starts and stops it and shows
   its state: on while the app is running or deploying, off while it is stopped, stopping or
   crashed. If TrueNAS could not start or stop the app, the switch shows an error.
-  ([discussion #271](https://github.com/kayl-codes/homeassistant-truenas/discussions/271))
+  (#284, [discussion #271](https://github.com/kayl-codes/homeassistant-truenas/discussions/271))
 - **App watchdog.** Watched apps are handled when they stop or crash: either reported with a
   repair and a push to your phone (with a *Start app* button), or started again automatically,
-  up to three times one minute apart. Apps that are being updated are left alone.
+  up to three times one minute apart. Apps that are being updated are left alone. (#296)
 - **App status.** The app binary sensor and the app switch have a translated *Status*
   attribute (running, starting, stopping, stopped, crashed). Starting and stopping is shown
-  as soon as you trigger it from Home Assistant.
+  as soon as you trigger it from Home Assistant. (#284)
 
 ### Fixed
 - **A failed restart after a failed app update is no longer reported as requested.** The
   integration now follows the `app.start` job to its result. If it fails, the notification
   shows the TrueNAS reason and the start is repeated every 15 minutes, up to four times,
-  unless the app runs again, was changed meanwhile or the start was aborted. (#282)
+  unless the app runs again, was changed meanwhile or the start was aborted. (#282, #283)
 - **The `app_start` and `app_stop` actions now raise an error when TrueNAS could not start or
   stop the app**, instead of reporting success. They wait for the TrueNAS job, up to
-  5 minutes. (#282)
+  5 minutes. (#282, #283)
+- **The pool scrub buttons now use the current TrueNAS API on TrueNAS 27.** TrueNAS 27.0
+  deprecates `pool.scrub.scrub`; from 27.0 the buttons call its replacement
+  `zpool.scrub.run`. *Run scrub* sends a threshold of 0, so TrueNAS does not skip the scrub
+  because the last one is recent, and *Stop scrub* sends `CANCEL`. Earlier TrueNAS versions,
+  and an unreadable version, keep using `pool.scrub.scrub`. (#268)
+- **A failed pool scrub is reported, and Run scrub is refused while a scrub runs or is paused.**
+  The scrub buttons follow the TrueNAS job of their action. If the job fails, the button shows
+  TrueNAS's reason instead of reporting success. *Run scrub* refuses while a scrub runs or is
+  paused, so stop the scrub first. Waiting for the job no longer holds the scrub lock, so Stop or
+  Pause is not held up by it. (#287, #289)
+- **Run scrub no longer shows a finished scrub as running.** Right after *Run scrub*, the
+  scrub task is shown as running until the next poll. That now only holds while the pool still
+  reports the scrub from before the press. If the pool already reports a finished or canceled
+  scrub that cannot be matched to the press, because its start time is unreadable, the real state
+  is kept instead of `RUNNING`. The same goes for a scrub that was stopped while *Run scrub*
+  still followed its job, or that already finished before the re-read. (#290, #291, #292, #297)
+- **A scrub TrueNAS accepted but whose result could not be read is reported.** After the scrub
+  buttons send an action, the integration looks up its TrueNAS job. If that lookup fails, the
+  pools are read again and the button shows an error that says the result is unknown (with the
+  lookup error) instead of success. Check the pool's scrub state before pressing again. A job
+  TrueNAS no longer reports stays an unknown outcome without an error, as before, and a reply
+  without a usable job id counts as sent and logs a warning. (#294)
+- **The TrueNAS device link is built safely from the configured host.** A host Home Assistant
+  cannot turn into a valid web address, such as a bare IPv6 address from an older entry or a
+  port that is not a number, made the device registration fail. The link is now built with
+  `yarl`, so a host with a port (`nas.local:8443`) and IPv6 addresses (`[fd00::1]:8443`) keep
+  working. A host with no usable address (for example an IPv6 zone ID, which browsers cannot
+  open) gets no link instead of a broken one. (#293)
 
 ## [2.15.0] — System Update Release Notes & Repair Cleanups
 
@@ -45,9 +73,7 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   version notes page; for 25.10 that is the tab which groups the version (25.10.1 to 25.10.8
   share one tab). If the notes cannot be fetched, the dialog shows "No update data
   available." and the reason is logged. Versions without a documentation page (older than
-  25.10, nightlies) get that text as well. Checked against the 25.10 and 27 documentation
-  pages; not yet verified on a real update dialog with a pending TrueNAS update.
-  (#276, #277, #279)
+  25.10, nightlies) get that text as well. (#276, #277, #279)
 
 ### Fixed
 - **Two Repairs entries for the same orphaned statistics with Spook.**
