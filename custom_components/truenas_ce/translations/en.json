@@ -202,6 +202,9 @@
         "scrub_failed": {
             "message": "TrueNAS scrub failed for pool {pool} on {host}: {error}"
         },
+        "scrub_result_unknown": {
+            "message": "TrueNAS accepted the scrub on pool {pool} on {host}, but its result could not be read ({error}). Check the pool's scrub state before pressing again."
+        },
         "scrub_pause_not_possible": {
             "message": "Cannot pause the scrub on pool {pool}: no scrub is running."
         },
