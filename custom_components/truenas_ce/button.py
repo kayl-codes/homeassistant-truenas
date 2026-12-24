@@ -224,13 +224,15 @@ class TrueNASPoolScrubButton(TrueNASButton):
         A scrub not on record yet, or one still scanning, is the start. So is
         a re-read that still holds the scrub from before the press, because
         TrueNAS has not updated it yet. Any other state with a different start
-        time is what TrueNAS reports, and must not be overridden. Without any
-        start time, the two cannot be told apart, so the start counts.
+        time is what TrueNAS reports, and must not be overridden. Without a
+        readable start time the scrub cannot be matched to the press, so it is
+        not taken as the start.
         """
         state = self._scrub_state(pool_name)
         if state in (None, SCRUB_STATE_SCANNING):
             return True
-        return self._scrub_start(pool_name) == start_before
+        start_after = self._scrub_start(pool_name)
+        return start_after is not None and start_after == start_before
 
     async def _follow_scrub_job(self, pool_name: str, job_id: object) -> bool:
         """Follow the job of a scrub action; return False if its outcome is unknown.
