@@ -41,6 +41,12 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   TrueNAS's reason instead of reporting success. *Run scrub* refuses while a scrub runs or is
   paused, so stop the scrub first. Waiting for the job no longer holds the scrub lock, so Stop or
   Pause is not held up by it. (#287, #289)
+- **The TrueNAS device link is built safely from the configured host.** A host Home Assistant
+  cannot turn into a valid web address, such as a bare IPv6 address from an older entry or a
+  port that is not a number, made the device registration fail. The link is now built with
+  `yarl`, so a host with a port (`nas.local:8443`) and IPv6 addresses (`[fd00::1]:8443`) keep
+  working. A host with no usable address (for example an IPv6 zone ID, which browsers cannot
+  open) gets no link instead of a broken one. (#293)
 
 ## [2.15.0] — System Update Release Notes & Repair Cleanups
 
