@@ -44,6 +44,11 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   TrueNAS's reason instead of reporting success. *Run scrub* refuses while a scrub runs or is
   paused, so stop the scrub first. Waiting for the job no longer holds the scrub lock, so Stop or
   Pause is not held up by it. (#287, #289)
+- **Run scrub no longer shows a finished scrub as running.** Right after *Run scrub*, the
+  scrub task is shown as running until the next poll. That now only holds while the pool still
+  reports the scrub from before the press. If the pool already reports a finished or canceled
+  scrub that cannot be matched to the press, because its start time is unreadable, the real state
+  is kept instead of `RUNNING`. (#297)
 - **The TrueNAS device link is built safely from the configured host.** A host Home Assistant
   cannot turn into a valid web address, such as a bare IPv6 address from an older entry or a
   port that is not a number, made the device registration fail. The link is now built with
