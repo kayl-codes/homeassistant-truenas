@@ -8,6 +8,7 @@ import logging
 import types
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -496,15 +497,17 @@ async def test_scrub_run_failed_reread_shows_running_even_if_it_looks_stopped() 
     button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
 
 
-async def test_scrub_run_without_a_start_time_shows_running_on_a_canceled_reread() -> (
-    None
-):
-    """Nothing tells the old CANCELED scrub from a new one: the start counts."""
-    pool = {"scan_function": "SCRUB", "scrub_state": "CANCELED"}
+@pytest.mark.parametrize(
+    "pool", [_FINISHED, {"scan_function": "SCRUB", "scrub_state": "CANCELED"}]
+)
+async def test_scrub_run_with_a_finished_reread_without_a_start_time_is_not_running(
+    pool: dict[str, Any],
+) -> None:
+    """Without a readable start time the scrub cannot be matched to the press."""
     button = _make_scrub_button(data=_TASK, pool=pool)
     button.coordinator.api.query.return_value = 123
     await button.async_press()
-    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+    button.coordinator.set_optimistic_running.assert_not_called()
 
 
 async def test_scrub_run_canceled_reread_that_lost_its_start_time_is_not_running() -> (
@@ -547,16 +550,6 @@ async def test_scrub_resume_is_not_affected_by_a_canceled_reread() -> None:
     _stop_during_the_job(button, new_start="2026-12-22T12:53:13Z")
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_not_called()
-
-
-async def test_scrub_run_shows_running_when_the_reread_still_shows_the_old_state() -> (
-    None
-):
-    """Right after a start the re-read may still show the state from before it."""
-    button = _make_scrub_button(data=_TASK, pool=_FINISHED)
-    button.coordinator.api.query.return_value = 123
-    await button.async_press()
-    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
 
 
 async def test_scrub_run_is_shown_running_when_the_reread_fails() -> None:
