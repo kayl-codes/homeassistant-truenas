@@ -55,7 +55,14 @@ from homeassistant.util import slugify
 
 from .api import SECRET_SCRUB_FILTER, TrueNASAPI, _summarize_payload, scrub_exception
 from .apiparser import ApiValueSpec, parse_api
+from .app_watchdog import (
+    AppWatchdog,
+    WatchAction,
+    watchdog_mode,
+    watchdog_start_action_id,
+)
 from .const import (
+    APP_ON_STATES,
     APP_UPDATE_JOB_ACTIVE_STATES,
     APP_UPGRADE_SNAPSHOT_PREFIX,
     BEHAVIOR_SKIP_DISABLED_CRONJOBS,
@@ -64,11 +71,16 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_STATISTICS_CLEANUP_IGNORED,
+    CONF_WATCHDOG_AUTO_START_APPS,
+    CONF_WATCHDOG_MONITOR_APPS,
+    CONF_WATCHDOG_NOTIFY,
     DEFAULT_MONITORED_GROUPS,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_SNAPSHOT_RETENTION_DAYS,
     DOMAIN,
     ERR_INVALID_KEY,
+    ISSUE_APP_START_FAILED,
+    ISSUE_APP_STOPPED,
     ISSUE_LEGACY_ENTRY_ORPHANED,
     ISSUE_MIGRATION_ROLLBACK,
     ISSUE_STATISTICS_ORPHANED,
@@ -88,6 +100,8 @@ from .const import (
     MONITOR_GROUP_UPS,
     MONITOR_GROUP_VMS,
     SPOOK_DOMAIN,
+    WATCHDOG_BOOT_GRACE_SEC,
+    WATCHDOG_PUSH_MAX_ATTEMPTS,
 )
 from .event_push import SubscriptionCircuitBreaker, SubscriptionPushConsumer
 from .helper import async_legacy_code_installed, async_legacy_integration_resolvable
@@ -612,6 +626,21 @@ def _count_statistics_with_data(hass: HomeAssistant, statistic_ids: list[str]) -
 type TrueNASConfigEntry = ConfigEntry[TrueNASCoordinator]
 
 
+def async_withdraw_app_watchdog_issues(hass: HomeAssistant, entry_id: str) -> None:
+    """Withdraw the app watchdog repairs of an entry that is being removed."""
+    prefixes = (
+        f"{ISSUE_APP_STOPPED}_{entry_id}_",
+        f"{ISSUE_APP_START_FAILED}_{entry_id}_",
+    )
+    own = [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith(prefixes)
+    ]
+    for issue_id in own:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 def get_truenas_coordinator(
     config_entry: ConfigEntry[Any] | None,
 ) -> TrueNASCoordinator | None:
@@ -770,6 +799,9 @@ class _PushSourceState:
 # ---------------------------
 class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """TrueNASCoordinator Class."""
+
+    # Set once the watchdog options were checked for their types.
+    _watchdog_options_checked = False
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry):
         """Initialize TrueNASCoordinator."""
@@ -1012,6 +1044,18 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Running app upgrade jobs are looked up once after setup, so an
         # upgrade that outlived an HA restart or entry reload is tracked again.
         self._app_upgrade_jobs_adopted = False
+        # Decisions of the app watchdog, and the apps held while a restart is pending.
+        self.app_watchdog = AppWatchdog()
+        self._app_restart_holds: dict[str, int] = {}
+        # Repairs whose push did not get through yet; pushed again on the next poll.
+        # token -> (attempts so far, targets that still failed; None = all targets)
+        self._pending_watchdog_pushes: dict[str, tuple[int, frozenset[str] | None]] = {}
+        # Auto starts wait a while after Home Assistant starts, not after a reload.
+        self._watchdog_started = (
+            time.monotonic() if not hass.is_running else -float("inf")
+        )
+        # Set when this poll read the apps; the watchdog judges nothing from older data.
+        self._app_fresh = False
 
     # ---------------------------
     #   connected
@@ -1449,6 +1493,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ---------------------------
     async def _async_update_data(self) -> dict[str, Any]:
         """Update TrueNAS data."""
+        self._app_fresh = False
 
         # First, so a failing check or poll below cannot leave a duplicate issue.
         self._sync_statistics_issue_before_poll()
@@ -1548,6 +1593,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if not self.api.connected():
             raise UpdateFailed("TrueNAS disconnected")
+
+        await self._async_run_app_watchdog()
 
         # Before the statistics check: an error there must not starve the clean-up.
         self._start_snapshot_cleanup()
@@ -3130,6 +3177,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         previous = self.ds["app"]
         self.ds["app"] = _as_str_keyed(await self.state.get_app())
+        self._app_fresh = True
         for uid, vals in self.ds["app"].items():
             carried = previous.get(uid, {})
             for field in self._APP_UPDATE_JOB_FIELDS:
@@ -3174,6 +3222,321 @@ class TrueNASCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not running:
             self._app_transitions.pop(app_id, None)
         self._show_app_status(app_id)
+
+    # ---------------------------
+    #   App watchdog
+    # ---------------------------
+    def begin_app_restart(self, app_id: str) -> None:
+        """Hold an app while the restart after a failed update is pending."""
+        self._app_restart_holds[app_id] = self._app_restart_holds.get(app_id, 0) + 1
+
+    def end_app_restart(self, app_id: str) -> None:
+        """Release one hold taken by ``begin_app_restart``."""
+        remaining = self._app_restart_holds.get(app_id, 0) - 1
+        if remaining > 0:
+            self._app_restart_holds[app_id] = remaining
+        else:
+            self._app_restart_holds.pop(app_id, None)
+
+    def _app_busy(self, app_id: str, vals: dict[str, Any]) -> bool:
+        """Whether an update, a restart or a user's start/stop is still running."""
+        return bool(
+            vals.get("update_jobid")
+            or app_id in self._app_restart_holds
+            or self.app_transition(app_id)
+        )
+
+    async def _async_run_app_watchdog(self) -> None:
+        """Judge the watched apps after a poll; a failure must not fail the poll."""
+        try:
+            await self._judge_watched_apps()
+        except Exception:
+            _LOGGER.exception("App watchdog failed on %s", self.host)
+
+    async def _judge_watched_apps(self) -> None:
+        """Ask the app watchdog what each watched app needs and carry it out."""
+        if not self._app_fresh:
+            # The app query failed this poll: the states are from an older poll.
+            return
+        self._warn_about_malformed_watchdog_options()
+        in_grace = time.monotonic() - self._watchdog_started < WATCHDOG_BOOT_GRACE_SEC
+        apps = self.ds.get("app", {})
+        # An app that TrueNAS no longer reports (e.g. uninstalled) gets no repair.
+        for gone in self.app_watchdog.known_apps() - set(apps):
+            self.app_watchdog.forget(gone)
+            self._clear_app_watchdog_issues(gone)
+        for app_id, vals in apps.items():
+            try:
+                await self._judge_watched_app(app_id, vals, in_grace=in_grace)
+            except Exception:
+                # One app must not stop the others; the next poll may judge it again.
+                self.app_watchdog.unreport(app_id)
+                _LOGGER.exception(
+                    "App watchdog failed for app %s on %s", app_id, self.host
+                )
+
+    async def _judge_watched_app(
+        self, app_id: str, vals: dict[str, Any], *, in_grace: bool
+    ) -> None:
+        """Judge one app and carry out the watchdog's decision."""
+        mode = watchdog_mode(self.config_entry.options, app_id)
+        if mode is None:
+            self.app_watchdog.forget(app_id)
+            self._clear_app_watchdog_issues(app_id)
+            return
+        action = self.app_watchdog.evaluate(
+            app_id,
+            vals.get("reported_state"),
+            mode=mode,
+            busy=self._app_busy(app_id, vals),
+            now=time.monotonic(),
+            in_grace=in_grace,
+        )
+        if action is WatchAction.NONE and vals.get("reported_state") in APP_ON_STATES:
+            # Repairs left by an earlier run (before a restart) end with the app.
+            self._clear_app_watchdog_issues(app_id)
+        if action is WatchAction.NONE:
+            await self._retry_pending_pushes(app_id)
+        await self._apply_app_watchdog_action(app_id, action)
+
+    def _warn_about_malformed_watchdog_options(self) -> None:
+        """Log once when a watchdog option has the wrong type; it is then ignored."""
+        if self._watchdog_options_checked:
+            return
+        self._watchdog_options_checked = True
+        options = self.config_entry.options
+        for key in (
+            CONF_WATCHDOG_MONITOR_APPS,
+            CONF_WATCHDOG_AUTO_START_APPS,
+            CONF_WATCHDOG_NOTIFY,
+        ):
+            value = options.get(key)
+            if value is not None and not (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            ):
+                _LOGGER.warning(
+                    "App watchdog ignores %s: expected a list, got %r", key, value
+                )
+
+    async def _push_watchdog_repair(
+        self,
+        key: str,
+        app_id: str,
+        *,
+        is_new: bool,
+        title: str,
+        message: str,
+        urgent: bool,
+    ) -> None:
+        """Push a repair that was just raised, and again while its push failed."""
+        token = self._app_watchdog_issue_id(key, app_id)
+        pending = self._pending_watchdog_pushes.get(token)
+        if pending is None and not is_new:
+            return
+        attempts, only = pending if pending is not None else (0, None)
+        failed = await self._async_push_app_watchdog(
+            app_id, title=title, message=message, urgent=urgent, only=only
+        )
+        if not failed:
+            self._pending_watchdog_pushes.pop(token, None)
+        elif attempts + 1 >= WATCHDOG_PUSH_MAX_ATTEMPTS:
+            self._pending_watchdog_pushes.pop(token, None)
+            _LOGGER.error(
+                "App watchdog dropped the push for %s after %d attempts; "
+                "failed targets: %s",
+                token,
+                attempts + 1,
+                ", ".join(sorted(failed)),
+            )
+        else:
+            self._pending_watchdog_pushes[token] = (attempts + 1, failed)
+
+    def _is_new_watchdog_issue(self, key: str, app_id: str) -> bool:
+        """Whether the repair is not open yet, so its push has not been sent."""
+        issue = ir.async_get(self.hass).async_get_issue(
+            DOMAIN, self._app_watchdog_issue_id(key, app_id)
+        )
+        return issue is None
+
+    def _repair_text(self, key: str, app_id: str) -> dict[str, Any]:
+        """Title, message and urgency of the push for one watchdog repair."""
+        if key == ISSUE_APP_STOPPED:
+            return {
+                "title": "TrueNAS app stopped",
+                "message": f"{app_id} on {self.host} is not running.",
+                "urgent": False,
+            }
+        return {
+            "title": "TrueNAS app could not be started",
+            "message": (
+                f"{app_id} on {self.host} did not stay running. "
+                "The app watchdog gave up; check the app in TrueNAS."
+            ),
+            "urgent": True,
+        }
+
+    async def _retry_pending_pushes(self, app_id: str) -> None:
+        """Send again the pushes of this app that did not get through yet."""
+        for key in (ISSUE_APP_STOPPED, ISSUE_APP_START_FAILED):
+            if (
+                self._app_watchdog_issue_id(key, app_id)
+                in self._pending_watchdog_pushes
+            ):
+                await self._push_watchdog_repair(
+                    key, app_id, is_new=False, **self._repair_text(key, app_id)
+                )
+
+    async def _apply_app_watchdog_action(
+        self, app_id: str, action: WatchAction
+    ) -> None:
+        """Carry out one decision of the app watchdog."""
+        if action is WatchAction.START:
+            await self._async_watchdog_start(app_id, refresh=False)
+        elif action is WatchAction.REPORT:
+            self._clear_app_watchdog_issues(app_id, keep=ISSUE_APP_STOPPED)
+            is_new = self._is_new_watchdog_issue(ISSUE_APP_STOPPED, app_id)
+            self._raise_app_watchdog_issue(ISSUE_APP_STOPPED, app_id, fixable=True)
+            await self._push_watchdog_repair(
+                ISSUE_APP_STOPPED,
+                app_id,
+                is_new=is_new,
+                **self._repair_text(ISSUE_APP_STOPPED, app_id),
+            )
+        elif action is WatchAction.GIVE_UP:
+            self._clear_app_watchdog_issues(app_id, keep=ISSUE_APP_START_FAILED)
+            is_new = self._is_new_watchdog_issue(ISSUE_APP_START_FAILED, app_id)
+            self._raise_app_watchdog_issue(
+                ISSUE_APP_START_FAILED, app_id, fixable=False
+            )
+            await self._push_watchdog_repair(
+                ISSUE_APP_START_FAILED,
+                app_id,
+                is_new=is_new,
+                **self._repair_text(ISSUE_APP_START_FAILED, app_id),
+            )
+        elif action is WatchAction.CLEARED:
+            self._clear_app_watchdog_issues(app_id)
+
+    async def _async_watchdog_start(self, app_id: str, *, refresh: bool = True) -> bool:
+        """Ask TrueNAS to start an app; the outcome is judged on a later poll.
+
+        Returns whether TrueNAS accepted the start.
+        """
+        if not self.api.connected():
+            # No answer from TrueNAS at all: not a refused start, so nothing is counted.
+            _LOGGER.debug("App watchdog waits for the connection to %s", self.host)
+            return False
+        job_id = await self.api.query("app.start", [app_id])
+        accepted = isinstance(job_id, int)
+        self.app_watchdog.note_start(app_id, accepted=accepted, now=time.monotonic())
+        if accepted:
+            _LOGGER.info("App watchdog started app %s on %s", app_id, self.host)
+        else:
+            _LOGGER.warning(
+                "App watchdog could not start app %s on %s: %s",
+                app_id,
+                self.host,
+                self.api.error or "TrueNAS returned no job",
+            )
+        if refresh:
+            await self.async_request_refresh()
+        return accepted
+
+    async def async_start_app_from_watchdog(self, app_id: str) -> bool:
+        """Start an app on request of a repair; returns whether TrueNAS accepted it."""
+        return await self._async_watchdog_start(app_id)
+
+    async def async_handle_watchdog_notification(self, action: str) -> None:
+        """Start the app whose "start" button on a watchdog push was tapped."""
+        for app_id in self.ds.get("app", {}):
+            if action == watchdog_start_action_id(self.config_entry.entry_id, app_id):
+                await self._async_watchdog_start(app_id)
+                return
+
+    def _app_watchdog_issue_id(self, key: str, app_id: str) -> str:
+        """Repairs id of one watchdog issue: ``<key>_<entry_id>_<app>``."""
+        return f"{key}_{self.config_entry.entry_id}_{app_id}"
+
+    def _raise_app_watchdog_issue(
+        self, key: str, app_id: str, *, fixable: bool
+    ) -> None:
+        """Raise a watchdog repair for one app."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._app_watchdog_issue_id(key, app_id),
+            is_fixable=fixable,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=key,
+            translation_placeholders={"app": app_id},
+            **self._issue_entry_kwargs(),
+        )
+
+    def _clear_app_watchdog_issues(
+        self, app_id: str, *, keep: str | None = None
+    ) -> None:
+        """Withdraw the watchdog repairs of one app, except ``keep``."""
+        for key in (ISSUE_APP_STOPPED, ISSUE_APP_START_FAILED):
+            if key != keep:
+                token = self._app_watchdog_issue_id(key, app_id)
+                ir.async_delete_issue(self.hass, DOMAIN, token)
+                if self._pending_watchdog_pushes.pop(token, None) is not None:
+                    _LOGGER.info(
+                        "App watchdog dropped the pending push for %s: "
+                        "the repair is gone",
+                        token,
+                    )
+
+    async def _async_push_app_watchdog(
+        self,
+        app_id: str,
+        *,
+        title: str,
+        message: str,
+        urgent: bool,
+        only: frozenset[str] | None = None,
+    ) -> frozenset[str]:
+        """Push a watchdog message to the configured notify services.
+
+        ``only`` limits the push to the targets named in it (a retry). Returns the
+        targets that failed, so only those are tried again later.
+        """
+        targets = self.config_entry.options.get(CONF_WATCHDOG_NOTIFY, [])
+        if not isinstance(targets, list):
+            return frozenset()
+        failed: set[str] = set()
+        payload = {
+            "title": title,
+            "message": message,
+            "data": {
+                "push": {
+                    "interruption-level": "time-sensitive" if urgent else "active"
+                },
+                "actions": [
+                    {
+                        "action": watchdog_start_action_id(
+                            self.config_entry.entry_id, app_id
+                        ),
+                        "title": "Start app",
+                    }
+                ],
+            },
+        }
+        for target in targets:
+            if only is not None and target not in only:
+                continue
+            domain, _, service = str(target).partition(".")
+            if domain != "notify" or not service:
+                _LOGGER.warning("App watchdog skips %s: not a notify service", target)
+                continue
+            try:
+                await self.hass.services.async_call(
+                    domain, service, payload, blocking=False
+                )
+            except Exception as err:  # one bad target must not stop the others
+                failed.add(target)
+                _LOGGER.warning("App watchdog push to %s failed: %s", target, err)
+        return frozenset(failed)
 
     async def _refresh_app_update_jobs(self) -> None:
         """Mirror the state of every tracked app upgrade job into ``ds["app"]``.

@@ -177,6 +177,15 @@ The switch and the app's binary sensor have a **Status** attribute: `running`, `
 state). When you start or stop an app from Home Assistant, the attribute changes at once
 and stays until TrueNAS has finished the job.
 
+### App watchdog
+
+Apps can be watched under [Options](#options). A watched app that stops or crashes is handled in one of two ways:
+
+* **Report only** (every app, by default): the integration raises a repair with a *Start app* fix and sends a push to the notify services you choose. The push has a *Start app* button.
+* **Start automatically**: the integration starts the app again, up to three times, one minute apart. If it still does not run, the repair changes to *could not be started* and an urgent push is sent. The integration tries again only after the app has run by itself.
+
+The watchdog does not act while an app update, the restart after a failed update, or a start or stop from Home Assistant is running. An app stopped by hand is started again while it is watched, so remove it from the lists to stop it for good.
+
 Each app's **Update** entity supports Home Assistant's install-progress feature: after
 starting an update, it reports the live `update_percentage` and a short status description
 while the TrueNAS upgrade job runs, and surfaces a failed/aborted job as an error instead of
@@ -571,6 +580,7 @@ After setup you can fine-tune the integration via **Settings → Devices & Servi
   * *Skip disabled cronjobs* - hide cronjobs that are disabled in TrueNAS (on by default).
   * *Hide RX/TX sensors for disconnected NICs* - when enabled, traffic sensors are only created for connected interfaces; when disabled (default), every interface gets RX/TX sensors.
 * **Monitored groups** - Enable or disable whole sensor groups: **UPS**, **Virtual Machines**, **Containers**, **Cloudsync**, **Replication**, **Rsync Tasks**, **Snapshot Tasks**, **Datasets** and **Directory Services**. Disabling a group skips its API query entirely (saving resources) and removes its entities and device from Home Assistant on the next reload. Core groups (system, network, pools, disks, apps, services, alerts) are always monitored.
+* **App watchdog** - Two app lists: apps to only report when they stop (all apps by default) and apps to start again automatically (none by default). An app can be in one list at most. You can also pick the mobile notify services that receive the push. See [App watchdog](#app-watchdog).
 * **Delete app upgrade snapshots after (days)** - Off (`0`) by default. When set to a number of days, the integration deletes the `ix-app-upgrade-*` snapshots that TrueNAS creates when you update an app with the **Backup** switch turned on, once they are older than that. The check runs once every 24 hours while Home Assistant is running, and again right after a restart, a reload or saving the options. Only snapshots whose name after the `@` starts with `ix-app-upgrade-` are touched (a snapshot you created yourself with that prefix is deleted too); snapshots with a hold are skipped. Each deletion is logged at info level. At most 20 snapshots are deleted per run, and no further deletion is started once the run (listing included) has taken 30 seconds (the first one of a run always is), the connection is lost or this option is changed, so a large backlog is worked off hourly. If TrueNAS cannot list the snapshots (for example because the API key's user lacks snapshot roles), one warning is logged and the check is retried hourly. A snapshot that cannot be deleted is logged as a warning and retried on the next full run. Deleted snapshots cannot be restored, so choose a period that leaves you enough time to notice a broken upgrade.
 
 ## Known Limitations

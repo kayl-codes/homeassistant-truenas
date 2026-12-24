@@ -21,6 +21,7 @@ from .api import SECRET_SCRUB_FILTER
 from .const import (
     CONF_STATISTICS_CLEANUP_IGNORED,
     DOMAIN,
+    ISSUE_APP_STOPPED,
     ISSUE_LEGACY_ENTRY_ORPHANED,
     ISSUE_MIGRATION_ROLLBACK,
     ISSUE_MIGRATION_ROLLBACK_FAILED,
@@ -290,6 +291,36 @@ class LegacyEntryOrphanedRepairFlow(RepairsFlow):
         return self.async_create_entry(title="", data={})
 
 
+class AppStoppedRepairFlow(RepairsFlow):
+    """Repair flow for a watched app that is down: start it on confirmation."""
+
+    def __init__(self, entry_id: str, app_id: str) -> None:
+        """Remember which config entry and app this issue belongs to."""
+        self._entry_id = entry_id
+        self._app_id = app_id
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Show the confirmation; the app is started when it is submitted."""
+        if user_input is not None:
+            entry = self.hass.config_entries.async_get_entry(self._entry_id)
+            coordinator = get_truenas_coordinator(entry)
+            if coordinator is None:
+                # Nothing was started: the repair must stay open.
+                return self.async_abort(reason="entry_not_loaded")
+            if not coordinator.api.connected():
+                return self.async_abort(reason="not_connected")
+            if not await coordinator.async_start_app_from_watchdog(self._app_id):
+                return self.async_abort(reason="start_refused")
+            return self.async_create_entry(data={})
+        return self.async_show_form(
+            step_id="init",
+            description_placeholders={"app": self._app_id},
+            data_schema=vol.Schema({}),
+        )
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
@@ -309,5 +340,10 @@ async def async_create_fix_flow(
         return LegacyEntryOrphanedRepairFlow(
             entry_id, legacy_id if isinstance(legacy_id, str) else None
         )
+    if issue_id.startswith(f"{ISSUE_APP_STOPPED}_"):
+        entry_id, _, app_id = issue_id.removeprefix(f"{ISSUE_APP_STOPPED}_").partition(
+            "_"
+        )
+        return AppStoppedRepairFlow(entry_id, app_id)
     entry_id = issue_id.removeprefix(f"{ISSUE_STATISTICS_ORPHANED}_")
     return StatisticsCleanupRepairFlow(entry_id)

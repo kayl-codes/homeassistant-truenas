@@ -16,3 +16,21 @@ group = "dev"
 effectiveUntil = 2027-01-31
 vulnerability.ignore = true
 reason = "Dev-only transitive dependency; homeassistant pins Pillow==12.3.0 exactly."
+
+# orjson is only a transitive dev/test dependency pulled in by homeassistant
+# (never shipped with the integration). CVE-2026-111182, CVE-2026-111189 and
+# CVE-2026-120506 list every version up to and including 3.13.0 as affected and
+# name no fixed release, and Home Assistant 2026.12.3 (latest checked on
+# 2026-12-24) pins `orjson==3.13.0` exactly, so re-locking can't help. The
+# override is limited to the locked version and the `dev` group, so a newer
+# orjson or a runtime orjson is still reported. `effectiveUntil` forces a
+# re-check: when it expires, look whether a fixed orjson exists, re-lock, and
+# drop or extend this block.
+[[PackageOverrides]]
+name = "orjson"
+version = "3.11.9"
+ecosystem = "PyPI"
+group = "dev"
+effectiveUntil = 2027-01-31
+vulnerability.ignore = true
+reason = "Dev-only transitive dependency; no fixed orjson release exists and homeassistant pins it exactly."

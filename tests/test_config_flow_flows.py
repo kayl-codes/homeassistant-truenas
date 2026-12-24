@@ -47,6 +47,8 @@ from custom_components.truenas_ce.const import (
     CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_STATISTICS_CLEANUP_IGNORED,
     CONF_SYSTEM_ID,
+    CONF_WATCHDOG_AUTO_START_APPS,
+    CONF_WATCHDOG_NOTIFY,
     DEFAULT_CRONJOB_SKIP_DISABLED,
     DEFAULT_DATA_UNIT,
     DEFAULT_HOST,
@@ -1717,7 +1719,12 @@ async def test_options_flow_updates_entry(hass: HomeAssistant) -> None:
         result["flow_id"], new_options
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == new_options
+    # The watchdog lists are empty by default and are saved with the rest.
+    assert result["data"] == {
+        **new_options,
+        CONF_WATCHDOG_AUTO_START_APPS: [],
+        CONF_WATCHDOG_NOTIFY: [],
+    }
 
 
 async def test_options_flow_stores_snapshot_retention_as_int(

@@ -7,7 +7,7 @@ import contextlib
 import ipaddress
 import socket
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from logging import getLogger
@@ -46,6 +46,9 @@ from .const import (
     CONF_SNAPSHOT_RETENTION_DAYS,
     CONF_STATISTICS_CLEANUP_IGNORED,
     CONF_SYSTEM_ID,
+    CONF_WATCHDOG_AUTO_START_APPS,
+    CONF_WATCHDOG_MONITOR_APPS,
+    CONF_WATCHDOG_NOTIFY,
     DEFAULT_BEHAVIORS,
     DEFAULT_CRONJOB_SKIP_DISABLED,
     DEFAULT_DATA_UNIT,
@@ -207,8 +210,81 @@ def _reconfigure_schema(truenas_config: Mapping[str, Any]) -> vol.Schema:
     )
 
 
-def _options_schema(options: Mapping[str, Any]) -> vol.Schema:
-    """Generate the options-flow schema."""
+def _app_selector(app_ids: Collection[str]) -> selector.SelectSelector:
+    """Multi-select of TrueNAS apps by their id."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(value=app_id, label=app_id)
+                for app_id in sorted(app_ids)
+            ],
+            multiple=True,
+        )
+    )
+
+
+def _notify_selector(services: Collection[str]) -> selector.SelectSelector:
+    """Notify services that receive the app watchdog push, typed or picked."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(value=service, label=service)
+                for service in sorted(services)
+            ],
+            multiple=True,
+            custom_value=True,
+        )
+    )
+
+
+def _settle_watchdog_lists(
+    data: Mapping[str, Any], apps: Collection[str], stored: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Keep the two app lists apart: an app that is started automatically leaves
+    the monitor list. The monitor list is stored only when it is not simply "every
+    app", so apps added later are watched too. ``stored`` are the saved options.
+    """
+    result = dict(data)
+    auto = list(data.get(CONF_WATCHDOG_AUTO_START_APPS) or [])
+    monitored = [
+        app for app in data.get(CONF_WATCHDOG_MONITOR_APPS) or [] if app not in auto
+    ]
+    # Every app that is not started automatically counts as watched.
+    watches_all = bool(apps) and set(apps) <= set(monitored) | set(auto)
+    never_set = not apps and CONF_WATCHDOG_MONITOR_APPS not in stored
+    if watches_all or never_set:
+        result.pop(CONF_WATCHDOG_MONITOR_APPS, None)
+    else:
+        result[CONF_WATCHDOG_MONITOR_APPS] = monitored
+    result[CONF_WATCHDOG_AUTO_START_APPS] = auto
+    return result
+
+
+def _entry_app_ids(config_entry: ConfigEntry) -> list[str]:
+    """App ids the entry's coordinator knows; empty while it is not loaded."""
+    coordinator = get_truenas_coordinator(config_entry)
+    if coordinator is None:
+        return []
+    return list(coordinator.ds.get("app", {}))
+
+
+def _mobile_notify_services(hass: HomeAssistant) -> list[str]:
+    """Mobile push services (``notify.mobile_app_*``) present in Home Assistant."""
+    services = hass.services.async_services().get("notify", {})
+    return [f"notify.{name}" for name in services if name.startswith("mobile_app_")]
+
+
+def _options_schema(
+    options: Mapping[str, Any],
+    apps: Collection[str] = (),
+    notify_services: Collection[str] = (),
+) -> vol.Schema:
+    """Generate the options-flow schema.
+
+    ``apps`` are the TrueNAS apps of the entry and ``notify_services`` the
+    mobile notify services offered. A value saved earlier is kept selectable even
+    if it is no longer offered, so the form can still be saved.
+    """
     behaviors = options.get(CONF_BEHAVIORS, DEFAULT_BEHAVIORS)
     monitored = options.get(CONF_MONITORED_GROUPS, DEFAULT_MONITORED_GROUPS)
     poll = str(options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
@@ -216,6 +292,13 @@ def _options_schema(options: Mapping[str, Any]) -> vol.Schema:
     retention = options.get(
         CONF_SNAPSHOT_RETENTION_DAYS, DEFAULT_SNAPSHOT_RETENTION_DAYS
     )
+    # Every app is watched until the user picks the lists; saved ids stay offered.
+    watched = options.get(CONF_WATCHDOG_MONITOR_APPS)
+    monitor_apps = list(apps) if watched is None else list(watched)
+    auto_apps = list(options.get(CONF_WATCHDOG_AUTO_START_APPS, []))
+    offered_apps = {*apps, *monitor_apps, *auto_apps}
+    notify = list(options.get(CONF_WATCHDOG_NOTIFY, []))
+    offered_services = {*notify_services, *notify}
 
     behavior_options = [
         selector.SelectOptionDict(
@@ -290,6 +373,15 @@ def _options_schema(options: Mapping[str, Any]) -> vol.Schema:
                     mode=selector.NumberSelectorMode.BOX,
                     unit_of_measurement="days",
                 )
+            ),
+            vol.Required(
+                CONF_WATCHDOG_MONITOR_APPS, default=monitor_apps
+            ): _app_selector(offered_apps),
+            vol.Required(
+                CONF_WATCHDOG_AUTO_START_APPS, default=auto_apps
+            ): _app_selector(offered_apps),
+            vol.Required(CONF_WATCHDOG_NOTIFY, default=notify): _notify_selector(
+                offered_services
             ),
         }
     )
@@ -1399,7 +1491,11 @@ class TrueNASOptionsFlow(OptionsFlowWithReload):
         """Show and process the options form."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = dict(user_input)
+            data = _settle_watchdog_lists(
+                user_input,
+                _entry_app_ids(self.config_entry),
+                self.config_entry.options,
+            )
             days = data.get(CONF_SNAPSHOT_RETENTION_DAYS)
             if days is not None:
                 # NumberSelector yields a float and does not enforce its step
@@ -1431,6 +1527,10 @@ class TrueNASOptionsFlow(OptionsFlowWithReload):
             options |= user_input  # show what was submitted, not the old values
         return self.async_show_form(
             step_id="init",
-            data_schema=_options_schema(options),
+            data_schema=_options_schema(
+                options,
+                apps=_entry_app_ids(self.config_entry),
+                notify_services=_mobile_notify_services(self.hass),
+            ),
             errors=errors,
         )

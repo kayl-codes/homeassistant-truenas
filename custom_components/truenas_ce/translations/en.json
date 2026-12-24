@@ -112,14 +112,20 @@
                     "data_unit": "Data size unit",
                     "behaviors": "Behaviour",
                     "monitored_groups": "Monitored groups",
-                    "app_snapshot_retention_days": "Delete app upgrade snapshots after (days)"
+                    "app_snapshot_retention_days": "Delete app upgrade snapshots after (days)",
+                    "watchdog_monitor_apps": "App watchdog: report these apps when they stop",
+                    "watchdog_auto_start_apps": "App watchdog: start these apps again when they stop",
+                    "watchdog_notify": "App watchdog: push to"
                 },
                 "data_description": {
                     "poll_interval": "How often, in seconds, to poll the TrueNAS instance for updated data.",
                     "data_unit": "Choose whether data sizes are displayed using decimal (GB) or binary (GiB) units.",
                     "behaviors": "Select which behaviours are active",
                     "monitored_groups": "Deselect groups you do not use to reduce sensor count",
-                    "app_snapshot_retention_days": "Deletes the snapshots TrueNAS creates when you update an app with the Backup switch turned on (named ix-app-upgrade-*) once they are older than this many days. 0 keeps them forever. Deleted snapshots cannot be restored."
+                    "app_snapshot_retention_days": "Deletes the snapshots TrueNAS creates when you update an app with the Backup switch turned on (named ix-app-upgrade-*) once they are older than this many days. 0 keeps them forever. Deleted snapshots cannot be restored.",
+                    "watchdog_monitor_apps": "Apps that get a repair and a push when they stop. All apps by default.",
+                    "watchdog_auto_start_apps": "Apps the watchdog starts again when they stop: up to three attempts, one minute apart. If they still do not run, you get a repair and a push. An app is either in this list or in the one above.",
+                    "watchdog_notify": "Mobile notify services that receive the push. The push has a button to start the app. Leave empty for no push."
                 }
             }
         }
@@ -184,6 +190,26 @@
         "username_unknown": {
             "title": "Username of the TrueNAS API key unknown ({host})",
             "description": "The integration could not look up which user owns the API key for {host}, so it still logs in with a method TrueNAS is removing.\n\nOpen the integration's menu, choose **Reconfigure** and enter the username (listed next to the key under Credentials > API Keys in TrueNAS). This notice disappears once the username is known."
+        },
+        "app_stopped": {
+            "title": "TrueNAS app is not running",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Start {app}",
+                        "description": "Start {app} now. The app watchdog keeps watching it."
+                    }
+                },
+                "abort": {
+                    "entry_not_loaded": "The TrueNAS integration is not loaded, so the app was not started. Reload the integration and try again.",
+                    "start_refused": "TrueNAS did not accept the start request. Check the app in TrueNAS.",
+                    "not_connected": "TrueNAS is not connected right now, so the app was not started. Try again once the connection is back."
+                }
+            }
+        },
+        "app_start_failed": {
+            "title": "TrueNAS app could not be started",
+            "description": "The app watchdog could not keep {app} running. It tried several times and has stopped trying. It tries again only after the app has run again. Check the app in TrueNAS."
         }
     },
     "exceptions": {
@@ -201,6 +227,9 @@
         },
         "scrub_failed": {
             "message": "TrueNAS scrub failed for pool {pool} on {host}: {error}"
+        },
+        "scrub_result_unknown": {
+            "message": "TrueNAS accepted the scrub on pool {pool} on {host}, but its result could not be read ({error}). Check the pool's scrub state before pressing again."
         },
         "scrub_pause_not_possible": {
             "message": "Cannot pause the scrub on pool {pool}: no scrub is running."
