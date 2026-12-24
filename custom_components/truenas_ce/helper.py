@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.const import UnitOfInformation
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.loader import IntegrationNotFound, async_get_integration
+from yarl import URL
 
 from .api import SECRET_SCRUB_FILTER
 from .const import (
@@ -110,6 +111,40 @@ def sanitize_host(host: str) -> str:
     host = _HOST_TAIL_RE.split(host, maxsplit=1)[0]  # drop path/query/fragment
     host = host.strip().lower()
     return _bracket_ipv6(host)
+
+
+# ---------------------------
+#   configuration_url
+# ---------------------------
+def configuration_url(host: str, scheme: str) -> str | None:
+    """Return the web interface URL for a stored host, or None if it has none.
+
+    The device registry raises ``ValueError`` for a URL yarl cannot parse (a
+    bare IPv6 address kept in an entry from before ``sanitize_host`` bracketed
+    it, a port that is not a number) and for one without a host. It accepts an
+    IPv6 zone ID (``https://[fe80::1%eth0]``), which no browser opens. In every
+    such case no link is better than a failing device or a dead one; ``None``
+    clears a URL stored earlier. URL userinfo (``user:pass@``, which
+    ``sanitize_host`` keeps) is refused too, so a credential never lands in
+    the registry.
+
+    ``host`` goes through ``sanitize_host`` again (idempotent): an entry saved
+    before it existed may still hold a scheme, a path, capitals or a bare IPv6
+    address. A port in ``host`` is kept.
+    """
+    try:
+        url = URL(f"{scheme}://{sanitize_host(host)}")
+    except ValueError:
+        _LOGGER.debug("The configured host has no web interface URL: not a valid URL")
+        return None
+    if not url.host or "%" in url.host or url.user is not None:
+        # The reason only: the host may carry credentials.
+        _LOGGER.debug(
+            "The configured host has no web interface URL: no host, IPv6 zone ID"
+            " or credentials in it"
+        )
+        return None
+    return str(url)
 
 
 def _bracket_ipv6(host: str) -> str:

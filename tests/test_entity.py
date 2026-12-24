@@ -36,6 +36,7 @@ from custom_components.truenas_ce.entity import (
     entry_accepts_entities,
     format_device_identifier,
     format_unique_id,
+    register_system_device,
     remove_entities_added_during_unload,
     resolve_entry_identity,
     shorten_free_text_name,
@@ -729,6 +730,49 @@ def test_device_info_system_group_https_when_wss() -> None:
     coordinator = make_coordinator(api_scheme="wss")
     entity = TrueNASEntity(coordinator, desc)
     assert entity.device_info["configuration_url"] == "https://truenas.local"
+
+
+_CONFIGURATION_URL_CASES = [
+    ("wss", "truenas.local", "https://truenas.local"),
+    ("ws", "truenas.local", "http://truenas.local"),
+    ("wss", "nas.local:8443", "https://nas.local:8443"),
+    ("ws", "[fd00::1]", "http://[fd00::1]"),
+    ("wss", "[fd00::1]:8443", "https://[fd00::1]:8443"),
+    ("wss", "[fe80::1%eth0]", None),
+    ("wss", "nas.local:abc", None),
+    ("wss", "", None),
+]
+
+
+@pytest.mark.parametrize(("scheme", "host", "expected"), _CONFIGURATION_URL_CASES)
+def test_device_info_system_group_configuration_url(
+    scheme: str, host: str, expected: str | None
+) -> None:
+    """None clears a stored link instead of making the registry raise."""
+    desc = TrueNASEntityDescription(
+        key="uptime", name="Uptime", data_path="system_info", ha_group="System"
+    )
+    entity = TrueNASEntity(make_coordinator(api_scheme=scheme, host=host), desc)
+    assert entity.device_info["configuration_url"] == expected
+
+
+@pytest.mark.parametrize(("scheme", "host", "expected"), _CONFIGURATION_URL_CASES)
+def test_register_system_device_configuration_url(
+    scheme: str, host: str, expected: str | None
+) -> None:
+    """The "System" device registers with the same URL its device_info reports."""
+    coordinator = make_coordinator(api_scheme=scheme, host=host)
+    dev_reg = MagicMock()
+    dev_reg.async_get_or_create.return_value = SimpleNamespace(id="device-id")
+    with patch(
+        "custom_components.truenas_ce.entity.dr.async_get", return_value=dev_reg
+    ):
+        device_id = register_system_device(
+            MagicMock(), coordinator.config_entry, coordinator
+        )
+    assert device_id == "device-id"
+    kwargs = dev_reg.async_get_or_create.call_args.kwargs
+    assert kwargs["configuration_url"] == expected
 
 
 def test_device_info_non_system_group_uses_via_device_id_when_supported() -> None:
