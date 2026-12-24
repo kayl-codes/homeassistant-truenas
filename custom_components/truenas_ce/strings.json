@@ -193,7 +193,6 @@
         },
         "app_stopped": {
             "title": "TrueNAS app is not running",
-            "description": "{app} is watched but not running. Start it, or remove it from the watch in the options.",
             "fix_flow": {
                 "step": {
                     "init": {

@@ -193,7 +193,6 @@
         },
         "app_stopped": {
             "title": "La app de TrueNAS no está en ejecución",
-            "description": "{app} está vigilada pero no en ejecución. Iníciala o quítala de la vigilancia en las opciones.",
             "fix_flow": {
                 "step": {
                     "init": {

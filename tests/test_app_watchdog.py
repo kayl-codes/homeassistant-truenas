@@ -579,8 +579,9 @@ async def test_the_restart_hold_is_released_when_the_follow_up_fails() -> None:
 
     entity = MagicMock()
     entity.coordinator = coord
+    follow_up = failing()
     with pytest.raises(RuntimeError):
-        await TrueNASAppUpdate._async_release_after_follow_up(entity, APP, failing())
+        await TrueNASAppUpdate._async_release_after_follow_up(entity, APP, follow_up)
     assert APP not in coord._app_restart_holds
 
 

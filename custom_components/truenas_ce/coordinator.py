@@ -632,9 +632,13 @@ def async_withdraw_app_watchdog_issues(hass: HomeAssistant, entry_id: str) -> No
         f"{ISSUE_APP_STOPPED}_{entry_id}_",
         f"{ISSUE_APP_START_FAILED}_{entry_id}_",
     )
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith(prefixes):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    own = [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith(prefixes)
+    ]
+    for issue_id in own:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 def get_truenas_coordinator(

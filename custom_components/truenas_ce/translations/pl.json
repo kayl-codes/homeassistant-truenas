@@ -193,7 +193,6 @@
         },
         "app_stopped": {
             "title": "Aplikacja TrueNAS nie działa",
-            "description": "{app} jest monitorowana, ale nie działa. Uruchom ją lub usuń z monitorowania w opcjach.",
             "fix_flow": {
                 "step": {
                     "init": {

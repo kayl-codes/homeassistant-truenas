@@ -193,7 +193,6 @@
         },
         "app_stopped": {
             "title": "TrueNAS-App läuft nicht",
-            "description": "{app} wird überwacht, läuft aber nicht. Starte sie oder entferne sie in den Optionen aus der Überwachung.",
             "fix_flow": {
                 "step": {
                     "init": {

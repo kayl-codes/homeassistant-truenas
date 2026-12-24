@@ -193,7 +193,6 @@
         },
         "app_stopped": {
             "title": "Aplikácia TrueNAS nebeží",
-            "description": "{app} je sledovaná, ale nebeží. Spustite ju alebo ju v nastaveniach odstráňte zo sledovania.",
             "fix_flow": {
                 "step": {
                     "init": {
