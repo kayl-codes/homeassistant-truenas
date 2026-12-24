@@ -13,6 +13,7 @@ from custom_components.truenas_ce import helper as helper_module
 from custom_components.truenas_ce.helper import (
     async_legacy_code_installed,
     async_legacy_integration_resolvable,
+    configuration_url,
     pool_scrub_progress,
     pool_scrub_state,
     sanitize_host,
@@ -47,6 +48,45 @@ from custom_components.truenas_ce.helper import (
 )
 def test_sanitize_host(raw: str, expected: str) -> None:
     assert sanitize_host(raw) == expected
+
+
+# ---------------------------
+#   configuration_url
+# ---------------------------
+@pytest.mark.parametrize(
+    ("host", "scheme", "expected"),
+    [
+        ("truenas.local", "https", "https://truenas.local"),
+        ("truenas.local", "http", "http://truenas.local"),
+        ("192.168.1.10", "https", "https://192.168.1.10"),
+        ("nas.local:8443", "https", "https://nas.local:8443"),
+        ("nas.local:8080", "http", "http://nas.local:8080"),
+        ("[fd00::1]", "https", "https://[fd00::1]"),
+        ("[fd00::1]:8443", "https", "https://[fd00::1]:8443"),
+        # Raw values of an entry saved before sanitize_host existed.
+        ("fd00::1", "https", "https://[fd00::1]"),
+        ("NAS.Local", "https", "https://nas.local"),
+        ("nas.local.", "https", "https://nas.local."),
+        ("nas.local:", "https", "https://nas.local"),
+        ("https://nas.local/ui", "http", "http://nas.local"),
+        # A browser cannot open an IPv6 zone ID.
+        ("[fe80::1%eth0]", "https", None),
+        ("fe80::1%eth0", "https", None),
+        # yarl refuses a port that is no number or out of range.
+        ("nas.local:abc", "https", None),
+        ("nas.local:99999", "https", None),
+        ("[fd00::1", "https", None),
+        # The registry refuses a URL without a host.
+        ("", "https", None),
+        ("   ", "https", None),
+        (":8443", "https", None),
+        # No credential in the registry.
+        ("user:pass@nas.local", "https", None),
+        ("user@nas.local", "https", None),
+    ],
+)
+def test_configuration_url(host: str, scheme: str, expected: str | None) -> None:
+    assert configuration_url(host, scheme) == expected
 
 
 def _executor_hass() -> MagicMock:

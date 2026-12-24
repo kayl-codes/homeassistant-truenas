@@ -35,6 +35,7 @@ from .const import (
     SIGNAL_UPDATE_SENSORS,
 )
 from .coordinator import TrueNASCoordinator, get_truenas_coordinator
+from .helper import configuration_url
 
 _LOGGER = getLogger(__name__)
 _LOGGER.addFilter(SECRET_SCRUB_FILTER)
@@ -631,6 +632,12 @@ def _supports_via_device_id() -> bool:
     )
 
 
+def _system_configuration_url(coordinator: TrueNASCoordinator) -> str | None:
+    """Return the web interface URL of the "System" device (None: no usable one)."""
+    scheme = "https" if coordinator.api.scheme == "wss" else "http"
+    return configuration_url(coordinator.config_entry.data[CONF_HOST], scheme)
+
+
 def register_system_device(
     hass: HomeAssistant, config_entry: ConfigEntry, coordinator: TrueNASCoordinator
 ) -> str:
@@ -647,7 +654,6 @@ def register_system_device(
     identity = resolve_entry_identity(coordinator.config_entry)
     identifier = format_device_identifier(identity)
     system_info = coordinator.data["system_info"]
-    http_scheme = "https" if coordinator.api.scheme == "wss" else "http"
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, identifier)},
@@ -655,7 +661,7 @@ def register_system_device(
         model=f"{system_info['system_product']}",
         manufacturer=f"{system_info['system_manufacturer']}",
         sw_version=f"{system_info['version']}",
-        configuration_url=f"{http_scheme}://{config_entry.data[CONF_HOST]}",
+        configuration_url=_system_configuration_url(coordinator),
     )
     return device.id
 
@@ -1326,14 +1332,13 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator], Entity):
                 dev_connection_value = f"{self._identity}_{connection_val}"
 
         if ha_group == "System":
-            http_scheme = "https" if self.coordinator.api.scheme == "wss" else "http"
             return DeviceInfo(
                 identifiers={(dev_connection, f"{dev_connection_value}")},
                 name=self._inst,
                 model=f"{self.coordinator.data['system_info']['system_product']}",
                 manufacturer=f"{self.coordinator.data['system_info']['system_manufacturer']}",
                 sw_version=f"{self.coordinator.data['system_info']['version']}",
-                configuration_url=f"{http_scheme}://{self.coordinator.config_entry.data[CONF_HOST]}",
+                configuration_url=_system_configuration_url(self.coordinator),
             )
 
         # A plain dict, not DeviceInfo, so the conditional via_device/via_device_id
