@@ -19,6 +19,9 @@ Minimum requirements throughout this fork: **Home Assistant 2025.8.0**, **TrueNA
   its state: on while the app is running or deploying, off while it is stopped, stopping or
   crashed. If TrueNAS could not start or stop the app, the switch shows an error.
   ([discussion #271](https://github.com/kayl-codes/homeassistant-truenas/discussions/271))
+- **App watchdog.** Watched apps are handled when they stop or crash: either reported with a
+  repair and a push to your phone (with a *Start app* button), or started again automatically,
+  up to three times one minute apart. Apps that are being updated are left alone.
 - **App status.** The app binary sensor and the app switch have a translated *Status*
   attribute (running, starting, stopping, stopped, crashed). Starting and stopping is shown
   as soon as you trigger it from Home Assistant.

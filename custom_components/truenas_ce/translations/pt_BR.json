@@ -112,14 +112,20 @@
                     "data_unit": "Unidade de tamanho de dados",
                     "behaviors": "Comportamento",
                     "monitored_groups": "Grupos monitorados",
-                    "app_snapshot_retention_days": "Excluir snapshots de atualização de apps após (dias)"
+                    "app_snapshot_retention_days": "Excluir snapshots de atualização de apps após (dias)",
+                    "watchdog_monitor_apps": "Watchdog de apps: informar quando estes apps pararem",
+                    "watchdog_auto_start_apps": "Watchdog de apps: iniciar novamente estes apps quando pararem",
+                    "watchdog_notify": "Watchdog de apps: enviar push para"
                 },
                 "data_description": {
                     "poll_interval": "Com que frequência, em segundos, consultar a instância TrueNAS para obter dados atualizados.",
                     "data_unit": "Escolha se os tamanhos de dados são exibidos em unidades decimais (GB) ou binárias (GiB).",
                     "behaviors": "Selecione quais comportamentos estão ativos",
                     "monitored_groups": "Desmarque os grupos que você não usa para reduzir o número de sensores",
-                    "app_snapshot_retention_days": "Exclui os snapshots que o TrueNAS cria ao atualizar um app com a opção de backup ativada (nomes ix-app-upgrade-*) quando passam desse número de dias. 0 os mantém para sempre. Snapshots excluídos não podem ser restaurados."
+                    "app_snapshot_retention_days": "Exclui os snapshots que o TrueNAS cria ao atualizar um app com a opção de backup ativada (nomes ix-app-upgrade-*) quando passam desse número de dias. 0 os mantém para sempre. Snapshots excluídos não podem ser restaurados.",
+                    "watchdog_monitor_apps": "Apps que recebem um reparo e um push quando param. Por padrão, todos os apps.",
+                    "watchdog_auto_start_apps": "Apps que o watchdog inicia novamente quando param: até três tentativas, com um minuto de intervalo. Se ainda não funcionarem, você recebe um reparo e um push. Um app fica nesta lista ou na lista acima, não nas duas.",
+                    "watchdog_notify": "Serviços de notificação do celular que recebem o push. O push tem um botão para iniciar o app. Deixe vazio para não receber push."
                 }
             }
         }
@@ -184,6 +190,27 @@
         "username_unknown": {
             "title": "Usuário da chave de API do TrueNAS desconhecido ({host})",
             "description": "A integração não conseguiu descobrir a qual usuário pertence a chave de API de {host}, por isso ainda faz login com um método que o TrueNAS está removendo.\n\nAbra o menu da integração, escolha **Reconfigurar** e informe o nome de usuário (listado no TrueNAS ao lado da chave em Credentials > API Keys). Este aviso desaparece assim que o nome de usuário for conhecido."
+        },
+        "app_stopped": {
+            "title": "O app do TrueNAS não está em execução",
+            "description": "{app} está sendo monitorado, mas não está em execução. Inicie-o ou remova-o do monitoramento nas opções.",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Iniciar {app}",
+                        "description": "Iniciar {app} agora. O watchdog de apps continua monitorando."
+                    }
+                },
+                "abort": {
+                    "entry_not_loaded": "A integração do TrueNAS não está carregada, então o app não foi iniciado. Recarregue a integração e tente de novo.",
+                    "start_refused": "O TrueNAS não aceitou o pedido de início. Verifique o app no TrueNAS.",
+                    "not_connected": "O TrueNAS não está conectado agora, então o app não foi iniciado. Tente de novo quando a conexão voltar."
+                }
+            }
+        },
+        "app_start_failed": {
+            "title": "Não foi possível iniciar o app do TrueNAS",
+            "description": "O watchdog de apps não conseguiu manter {app} em execução. Ele tentou várias vezes e parou de tentar. Ele só tenta de novo depois que o app voltar a funcionar sozinho. Verifique o app no TrueNAS."
         }
     },
     "exceptions": {

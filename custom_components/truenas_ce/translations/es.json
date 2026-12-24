@@ -112,14 +112,20 @@
                     "data_unit": "Unidad de tamaño de datos",
                     "behaviors": "Comportamiento",
                     "monitored_groups": "Grupos monitorizados",
-                    "app_snapshot_retention_days": "Eliminar instantáneas de actualización de apps tras (días)"
+                    "app_snapshot_retention_days": "Eliminar instantáneas de actualización de apps tras (días)",
+                    "watchdog_monitor_apps": "Watchdog de apps: informar cuando estas apps se detengan",
+                    "watchdog_auto_start_apps": "Watchdog de apps: volver a iniciar estas apps cuando se detengan",
+                    "watchdog_notify": "Watchdog de apps: enviar push a"
                 },
                 "data_description": {
                     "poll_interval": "Con qué frecuencia, en segundos, se consulta la instancia de TrueNAS para obtener datos actualizados.",
                     "data_unit": "Elija si los tamaños de datos se muestran en unidades decimales (GB) o binarias (GiB).",
                     "behaviors": "Seleccione qué comportamientos están activos",
                     "monitored_groups": "Deseleccione los grupos que no use para reducir el número de sensores",
-                    "app_snapshot_retention_days": "Elimina las instantáneas que TrueNAS crea al actualizar una app con el interruptor de copia de seguridad activado (nombres ix-app-upgrade-*) cuando superan esta cantidad de días. 0 las conserva para siempre. Las instantáneas eliminadas no se pueden recuperar."
+                    "app_snapshot_retention_days": "Elimina las instantáneas que TrueNAS crea al actualizar una app con el interruptor de copia de seguridad activado (nombres ix-app-upgrade-*) cuando superan esta cantidad de días. 0 las conserva para siempre. Las instantáneas eliminadas no se pueden recuperar.",
+                    "watchdog_monitor_apps": "Apps que reciben una reparación y una notificación push cuando se detienen. Por defecto, todas las apps.",
+                    "watchdog_auto_start_apps": "Apps que el watchdog vuelve a iniciar cuando se detienen: hasta tres intentos, con un minuto de diferencia. Si siguen sin funcionar, recibes una reparación y una notificación push. Una app está en esta lista o en la de arriba, no en ambas.",
+                    "watchdog_notify": "Servicios de notificación móvil que reciben el push. El push tiene un botón para iniciar la app. Déjalo vacío si no quieres push."
                 }
             }
         }
@@ -184,6 +190,27 @@
         "username_unknown": {
             "title": "Usuario de la clave API de TrueNAS desconocido ({host})",
             "description": "La integración no pudo averiguar a qué usuario pertenece la clave API de {host}, por lo que sigue iniciando sesión con un método que TrueNAS va a eliminar.\n\nAbra el menú de la integración, elija **Reconfigurar** e introduzca el nombre de usuario (aparece en TrueNAS junto a la clave en Credentials > API Keys). Este aviso desaparece en cuanto se conoce el nombre de usuario."
+        },
+        "app_stopped": {
+            "title": "La app de TrueNAS no está en ejecución",
+            "description": "{app} está vigilada pero no en ejecución. Iníciala o quítala de la vigilancia en las opciones.",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Iniciar {app}",
+                        "description": "Iniciar {app} ahora. El watchdog de apps sigue vigilándola."
+                    }
+                },
+                "abort": {
+                    "entry_not_loaded": "La integración de TrueNAS no está cargada, así que la app no se ha iniciado. Vuelve a cargar la integración e inténtalo de nuevo.",
+                    "start_refused": "TrueNAS no ha aceptado la orden de inicio. Revisa la app en TrueNAS.",
+                    "not_connected": "TrueNAS no está conectado ahora mismo, así que la app no se ha iniciado. Inténtalo de nuevo cuando haya conexión."
+                }
+            }
+        },
+        "app_start_failed": {
+            "title": "No se pudo iniciar la app de TrueNAS",
+            "description": "El watchdog de apps no pudo mantener {app} en ejecución. Lo intentó varias veces y dejó de intentarlo. Volverá a intentarlo solo cuando la app haya vuelto a funcionar. Revisa la app en TrueNAS."
         }
     },
     "exceptions": {

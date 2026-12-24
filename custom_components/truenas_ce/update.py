@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from enum import Enum, auto
 from logging import DEBUG, WARNING, getLogger
 from time import monotonic
@@ -641,19 +641,49 @@ class TrueNASAppUpdate(TrueNASEntity, UpdateEntity):
             return reason
         target = self._data.get("latest_version")
         restart = _Restart(_RESTART_INTERRUPTED)
+        app_id = self._data["id"]
+        # The app watchdog leaves the app alone until this restart has ended.
+        self.coordinator.begin_app_restart(app_id)
         try:
-            restart = await self._async_restart_after_failed_upgrade()
+            try:
+                restart = await self._async_restart_after_failed_upgrade()
+            finally:
+                # A newer outcome during the restart owns the notification.
+                if generation == self._restart_generation:
+                    self._notify_update_failed(reason, restart.outcome, target=target)
+            if restart.needs_follow_up:
+                self._async_start_restart_follow_up(reason, target, restart, generation)
         finally:
-            # A newer outcome during the restart owns the notification.
-            if generation == self._restart_generation:
-                self._notify_update_failed(reason, restart.outcome, target=target)
-        if restart.needs_follow_up:
-            self.coordinator.config_entry.async_create_background_task(
-                self.hass,
-                self._async_follow_restart(reason, target, restart, generation),
-                f"{DOMAIN} app restart retry {self._data['id']}",
-            )
+            self.coordinator.end_app_restart(app_id)
         return reason
+
+    def _async_start_restart_follow_up(
+        self, reason: str, target: Any, restart: _Restart, generation: int
+    ) -> None:
+        """Repeat a failed restart in the background, keeping the app held."""
+        app_id = self._data["id"]
+        # Held before the task exists, so no poll can slip in between.
+        self.coordinator.begin_app_restart(app_id)
+        retry = self._async_follow_restart(reason, target, restart, generation)
+        follow_up = self._async_release_after_follow_up(app_id, retry)
+        try:
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass, follow_up, f"{DOMAIN} app restart retry {app_id}"
+            )
+        except BaseException:
+            retry.close()
+            follow_up.close()
+            self.coordinator.end_app_restart(app_id)
+            raise
+
+    async def _async_release_after_follow_up(
+        self, app_id: str, follow_up: Awaitable[None]
+    ) -> None:
+        """Run the follow-up and release its hold when it ends."""
+        try:
+            await follow_up
+        finally:
+            self.coordinator.end_app_restart(app_id)
 
     async def _async_watch_late_upgrade(
         self, job_id: Any, *, restart: bool = True

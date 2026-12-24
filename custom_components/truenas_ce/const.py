@@ -57,6 +57,23 @@ APP_ON_STATES: frozenset[str] = frozenset({"RUNNING", "DEPLOYING"})
 # set, so it shows as off and can still be both started and stopped.
 APP_OFF_STATES: frozenset[str] = frozenset({"STOPPED", "STOPPING"})
 
+# App watchdog: an app is either only reported when it stops, or started again.
+CONF_WATCHDOG_MONITOR_APPS = "watchdog_monitor_apps"
+CONF_WATCHDOG_AUTO_START_APPS = "watchdog_auto_start_apps"
+CONF_WATCHDOG_NOTIFY = "watchdog_notify"
+# Auto-start attempts in a row before giving up, and the pause between them.
+WATCHDOG_MAX_STARTS = 3
+WATCHDOG_RETRY_INTERVAL_SEC = 60
+# An app that stops again within this time after a start did not hold.
+WATCHDOG_RESTOP_WINDOW_SEC = 600
+# No auto start within this time after setup: TrueNAS may still start its apps.
+WATCHDOG_BOOT_GRACE_SEC = 300
+WATCHDOG_START_ACTION_PREFIX = "TRUENAS_START_APP_"
+# A push that fails is sent again on later polls, this many times in all.
+WATCHDOG_PUSH_MAX_ATTEMPTS = 3
+ISSUE_APP_STOPPED = "app_stopped"
+ISSUE_APP_START_FAILED = "app_start_failed"
+
 ERR_CERT_VERIFY_FAILED = "certificate_verify_failed"
 ERR_HTTP_USED = "http_used"
 ERR_TLS_NOT_SUPPORTED = "tlsv1_not_supported"

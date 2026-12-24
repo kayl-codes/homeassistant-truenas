@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import (
+    Event,
     HomeAssistant,
     ServiceCall,
     SupportsResponse,
@@ -58,6 +59,7 @@ from .const import (
 from .coordinator import (
     TrueNASConfigEntry,
     TrueNASCoordinator,
+    async_withdraw_app_watchdog_issues,
     clear_persisted_connection_failing,
     get_truenas_coordinator,
     migration_rollback_issue_id,
@@ -811,6 +813,16 @@ async def async_setup_entry(
         coordinator.async_add_listener(_handle_coordinator_refresh)
     )
 
+    async def _handle_push_action(event: Event) -> None:
+        """Start an app when the "start" button of a watchdog push is tapped."""
+        await coordinator.async_handle_watchdog_notification(
+            str(event.data.get("action", ""))
+        )
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen("mobile_app_notification_action", _handle_push_action)
+    )
+
     return True
 
 
@@ -907,3 +919,4 @@ async def async_remove_entry(  # NOSONAR
     ir.async_delete_issue(hass, DOMAIN, username_issue_id(entry_id))
     ir.async_delete_issue(hass, DOMAIN, statistics_issue_id(entry_id))
     ir.async_delete_issue(hass, DOMAIN, migration_rollback_issue_id(entry_id))
+    async_withdraw_app_watchdog_issues(hass, entry_id)

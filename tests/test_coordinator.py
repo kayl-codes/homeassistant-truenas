@@ -51,6 +51,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
 from custom_components.truenas_ce import coordinator as coordinator_module
+from custom_components.truenas_ce.app_watchdog import AppWatchdog
 from custom_components.truenas_ce.const import (
     BEHAVIOR_SKIP_DISABLED_CRONJOBS,
     CONF_BEHAVIORS,
@@ -106,6 +107,10 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._app_push = _PushSourceState()
     coord._app_upgrade_jobs_adopted = False
     coord._app_transitions = {}
+    coord._app_restart_holds = {}
+    coord.app_watchdog = AppWatchdog()
+    # No boot grace: the app watchdog acts from the first poll in these tests.
+    coord._watchdog_started = float("-inf")
     coord.orphaned_statistics = []
     coord.last_updatecheck_update = datetime(1970, 1, 1, tzinfo=UTC)
     coord.last_snapshot_cleanup = datetime(1970, 1, 1, tzinfo=UTC)
@@ -132,7 +137,9 @@ def _bare_coordinator() -> TrueNASCoordinator:
     coord._connection_failing_reason = None
     coord._expected_disconnect_reason = None
     coord._expected_disconnect_deadline = None
-    coord.hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    coord.hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
     coord.config_entry = SimpleNamespace(
         entry_id="test-entry",
         data={
@@ -2016,7 +2023,9 @@ def test_init_passes_the_stored_username_to_the_api() -> None:
         patch.object(coordinator_module, "TrueNASState"),
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
-        hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+        hass = SimpleNamespace(
+            data={}, config=SimpleNamespace(components=set()), is_running=True
+        )
         coord = TrueNASCoordinator(hass, entry)
 
     assert api_cls.call_args.kwargs["username"] == "admin"
@@ -2042,7 +2051,10 @@ def test_init_keeps_the_username_issue_without_a_stored_username(
         patch.object(coordinator_module.ir, "async_delete_issue") as delete_mock,
     ):
         TrueNASCoordinator(
-            SimpleNamespace(data={}, config=SimpleNamespace(components=set())), entry
+            SimpleNamespace(
+                data={}, config=SimpleNamespace(components=set()), is_running=True
+            ),
+            entry,
         )
 
     delete_mock.assert_not_called()
@@ -2523,7 +2535,9 @@ def _config_entry_stub(
 
 
 def test_seed_connection_failing_defaults_to_none() -> None:
-    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
     entry = _config_entry_stub()
     assert coordinator_module._seed_connection_failing(hass, entry) is None
 
@@ -2612,7 +2626,9 @@ async def test_connection_failing_survives_coordinator_recreation(
     entry pick the dedup back up and actually behave like a repeat failure
     (DEBUG, not ERROR) -- see the #145 follow-up report.
     """
-    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
     entry = _config_entry_stub()
     coord = _bare_coordinator()
     coord.hass = hass
@@ -2682,7 +2698,8 @@ async def test_init_seeds_connection_failing_from_hass_data() -> None:
                     )
                 }
             }
-        }
+        },
+        is_running=True,
     )
 
     with (
@@ -2719,7 +2736,9 @@ def test_init_rejected_host_raises_config_entry_error(
     entry = _config_entry_stub(host=host)
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
 
     with (
         patch.object(
@@ -2757,7 +2776,9 @@ async def test_initial_alerts_defaults_match_aiotruenas_keys() -> None:
     entry = _config_entry_stub()
     entry.options = {}
     entry.data = {**entry.data, CONF_NAME: "TrueNAS", CONF_VERIFY_SSL: True}
-    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
     with (
         patch.object(
             coordinator_module.DataUpdateCoordinator, "__init__", return_value=None
@@ -2795,7 +2816,9 @@ def test_clear_persisted_connection_failing_removes_entry() -> None:
 
 
 def test_clear_persisted_connection_failing_noop_when_absent() -> None:
-    hass = SimpleNamespace(data={}, config=SimpleNamespace(components=set()))
+    hass = SimpleNamespace(
+        data={}, config=SimpleNamespace(components=set()), is_running=True
+    )
     coordinator_module.clear_persisted_connection_failing(hass, "entry1")  # no raise
 
 
