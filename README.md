@@ -184,7 +184,7 @@ Apps can be watched under [Options](#options). A watched app that stops or crash
 * **Report only** (every app, by default): the integration raises a repair with a *Start app* fix and sends a push to the notify services you choose. The push has a *Start app* button.
 * **Start automatically**: the integration starts the app again, up to three times, one minute apart. If it still does not run, the repair changes to *could not be started* and an urgent push is sent. The integration tries again only after the app has run by itself.
 
-The watchdog does not act while an app update, the restart after a failed update, or a start or stop from Home Assistant is running. An app stopped by hand is started again while it is watched, so remove it from the lists to stop it for good.
+The watchdog does not act while an app update, the restart after a failed update, or a start or stop from Home Assistant is running. An app in the start-automatically list that is stopped by hand is started again, so remove it from that list to stop it for good. The repair and the push are not kept across a Home Assistant restart: an app that is still stopped is reported again after the restart.
 
 Each app's **Update** entity supports Home Assistant's install-progress feature: after
 starting an update, it reports the live `update_percentage` and a short status description
