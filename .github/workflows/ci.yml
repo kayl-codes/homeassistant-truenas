@@ -12,6 +12,7 @@ on:
       - 'Pipfile'
       - 'Pipfile.lock'
       - 'pyproject.toml'
+      - 'osv-scanner.toml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -24,6 +25,7 @@ on:
       - 'Pipfile'
       - 'Pipfile.lock'
       - 'pyproject.toml'
+      - 'osv-scanner.toml'
   workflow_dispatch:
 
 permissions:
