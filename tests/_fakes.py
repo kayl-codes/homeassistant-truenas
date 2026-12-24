@@ -108,6 +108,8 @@ def make_coordinator(
         app_transition=MagicMock(return_value=None),
         begin_app_transition=MagicMock(),
         end_app_transition=MagicMock(),
+        begin_app_restart=MagicMock(),
+        end_app_restart=MagicMock(),
         note_expected_disconnect=MagicMock(),
         async_clear_orphaned_statistics=AsyncMock(),
         async_count_orphans_with_data=AsyncMock(return_value=0),

@@ -1982,3 +1982,28 @@ async def test_outcome_during_the_restart_ends_the_followed_retries(
 
     assert _start_calls(update) == 0
     notifications.async_create.assert_not_called()
+
+
+async def test_the_app_is_held_while_its_restart_after_a_failed_update_runs() -> None:
+    update = _failing_update(
+        {"state": "STOPPED"},
+        start_job={"id": 7, "state": "FAILED", "error": _PULL_LIMIT},
+    )
+    app_id = update._data["id"]
+    events: list[tuple[str, object]] = []
+    update.coordinator.begin_app_restart = MagicMock(
+        side_effect=lambda app: events.append(("begin", app))
+    )
+    update.coordinator.end_app_restart = MagicMock(
+        side_effect=lambda app: events.append(("end", app))
+    )
+    create_task = _capture_background_task(update)
+    with patch("custom_components.truenas_ce.update.persistent_notification"):
+        await _install_expecting_failure(update)
+
+    # The inline restart is over; the follow-up keeps a hold of its own.
+    assert events == [("begin", app_id), ("begin", app_id), ("end", app_id)]
+
+    update._async_retry_restart = AsyncMock()
+    await create_task.call_args.args[1]
+    assert events[-1] == ("end", app_id)

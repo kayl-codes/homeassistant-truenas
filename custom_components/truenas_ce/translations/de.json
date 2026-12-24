@@ -112,14 +112,20 @@
                     "data_unit": "Einheit der Datengröße",
                     "behaviors": "Verhalten",
                     "monitored_groups": "Überwachte Gruppen",
-                    "app_snapshot_retention_days": "App-Upgrade-Snapshots löschen nach (Tagen)"
+                    "app_snapshot_retention_days": "App-Upgrade-Snapshots löschen nach (Tagen)",
+                    "watchdog_monitor_apps": "App-Watchdog: diese Apps melden, wenn sie stoppen",
+                    "watchdog_auto_start_apps": "App-Watchdog: diese Apps nach einem Stopp neu starten",
+                    "watchdog_notify": "App-Watchdog: Push an"
                 },
                 "data_description": {
                     "poll_interval": "Wie oft, in Sekunden, die TrueNAS-Instanz nach aktuellen Daten abgefragt wird.",
                     "data_unit": "Wähle, ob Datengrößen in dezimalen (GB) oder binären (GiB) Einheiten angezeigt werden.",
                     "behaviors": "Wähle aus, welche Verhaltensweisen aktiv sind",
                     "monitored_groups": "Wähle Gruppen ab, die du nicht nutzt, um die Anzahl der Sensoren zu reduzieren",
-                    "app_snapshot_retention_days": "Löscht die Snapshots, die TrueNAS anlegt, wenn du eine App mit aktiviertem Backup-Schalter aktualisierst (Namen ix-app-upgrade-*), sobald sie älter als diese Anzahl Tage sind. 0 behält sie für immer. Gelöschte Snapshots lassen sich nicht wiederherstellen."
+                    "app_snapshot_retention_days": "Löscht die Snapshots, die TrueNAS anlegt, wenn du eine App mit aktiviertem Backup-Schalter aktualisierst (Namen ix-app-upgrade-*), sobald sie älter als diese Anzahl Tage sind. 0 behält sie für immer. Gelöschte Snapshots lassen sich nicht wiederherstellen.",
+                    "watchdog_monitor_apps": "Apps, die bei einem Stopp eine Reparatur und einen Push erhalten. Standardmäßig alle Apps.",
+                    "watchdog_auto_start_apps": "Apps, die der Watchdog nach einem Stopp neu startet: bis zu drei Versuche im Abstand von einer Minute. Läuft die App danach immer noch nicht, gibt es eine Reparatur und einen Push. Eine App steht entweder in dieser Liste oder in der Liste oben.",
+                    "watchdog_notify": "Mobile-Notify-Dienste, die den Push erhalten. Der Push hat eine Taste, um die App zu starten. Leer lassen, wenn kein Push gewünscht ist."
                 }
             }
         }
@@ -184,6 +190,26 @@
         "username_unknown": {
             "title": "Benutzername zum TrueNAS-API-Schlüssel unbekannt ({host})",
             "description": "Die Integration konnte nicht ermitteln, welchem Benutzer der API-Schlüssel für {host} gehört. Sie meldet sich deshalb noch mit einem Verfahren an, das TrueNAS entfernt.\n\nÖffne das Menü der Integration, wähle **Neu konfigurieren** und trage den Benutzernamen ein (steht in TrueNAS unter Credentials > API Keys neben dem Schlüssel). Dieser Hinweis verschwindet, sobald der Benutzername bekannt ist."
+        },
+        "app_stopped": {
+            "title": "TrueNAS-App läuft nicht",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "{app} starten",
+                        "description": "{app} jetzt starten. Der App-Watchdog überwacht sie weiter."
+                    }
+                },
+                "abort": {
+                    "entry_not_loaded": "Die TrueNAS-Integration ist nicht geladen, die App wurde nicht gestartet. Lade die Integration neu und versuche es erneut.",
+                    "start_refused": "TrueNAS hat den Startauftrag nicht angenommen. Prüfe die App in TrueNAS.",
+                    "not_connected": "TrueNAS ist gerade nicht verbunden, die App wurde nicht gestartet. Versuche es erneut, sobald die Verbindung steht."
+                }
+            }
+        },
+        "app_start_failed": {
+            "title": "TrueNAS-App ließ sich nicht starten",
+            "description": "Der App-Watchdog konnte {app} nicht am Laufen halten. Er hat mehrfach versucht zu starten und hört jetzt auf. Er versucht es erst wieder, wenn die App von selbst gelaufen ist. Prüfe die App in TrueNAS."
         }
     },
     "exceptions": {

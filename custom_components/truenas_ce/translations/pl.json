@@ -112,14 +112,20 @@
                     "data_unit": "Jednostka rozmiaru danych",
                     "behaviors": "Zachowanie",
                     "monitored_groups": "Monitorowane grupy",
-                    "app_snapshot_retention_days": "Usuwaj migawki aktualizacji aplikacji po (dniach)"
+                    "app_snapshot_retention_days": "Usuwaj migawki aktualizacji aplikacji po (dniach)",
+                    "watchdog_monitor_apps": "Watchdog aplikacji: zgłaszaj, gdy te aplikacje się zatrzymają",
+                    "watchdog_auto_start_apps": "Watchdog aplikacji: uruchamiaj ponownie te aplikacje po zatrzymaniu",
+                    "watchdog_notify": "Watchdog aplikacji: powiadomienie push do"
                 },
                 "data_description": {
                     "poll_interval": "Jak często (w sekundach) odpytywać instancję TrueNAS o zaktualizowane dane.",
                     "data_unit": "Wybierz, czy rozmiary danych mają być wyświetlane w jednostkach dziesiętnych (GB), czy binarnych (GiB).",
                     "behaviors": "Wybierz, które zachowania mają być aktywne",
                     "monitored_groups": "Odznacz grupy, których nie używasz, aby zmniejszyć liczbę czujników",
-                    "app_snapshot_retention_days": "Usuwa migawki tworzone przez TrueNAS podczas aktualizacji aplikacji z włączonym przełącznikiem kopii zapasowej (nazwy ix-app-upgrade-*), gdy są starsze niż podana liczba dni. 0 oznacza przechowywanie bez ograniczeń. Usuniętych migawek nie można przywrócić."
+                    "app_snapshot_retention_days": "Usuwa migawki tworzone przez TrueNAS podczas aktualizacji aplikacji z włączonym przełącznikiem kopii zapasowej (nazwy ix-app-upgrade-*), gdy są starsze niż podana liczba dni. 0 oznacza przechowywanie bez ograniczeń. Usuniętych migawek nie można przywrócić.",
+                    "watchdog_monitor_apps": "Aplikacje, które po zatrzymaniu dostają naprawę i powiadomienie push. Domyślnie wszystkie aplikacje.",
+                    "watchdog_auto_start_apps": "Aplikacje, które watchdog uruchamia ponownie po zatrzymaniu: do trzech prób, co minutę. Jeśli nadal nie działają, pojawia się naprawa i powiadomienie push. Aplikacja jest albo na tej liście, albo na liście powyżej.",
+                    "watchdog_notify": "Usługi powiadomień mobilnych, które otrzymują push. Push ma przycisk uruchomienia aplikacji. Pozostaw puste, jeśli nie chcesz push."
                 }
             }
         }
@@ -184,6 +190,26 @@
         "username_unknown": {
             "title": "Nieznana nazwa użytkownika klucza API TrueNAS ({host})",
             "description": "Integracja nie mogła ustalić, do którego użytkownika należy klucz API dla {host}, dlatego nadal loguje się metodą, którą TrueNAS usuwa.\n\nOtwórz menu integracji, wybierz **Skonfiguruj ponownie** i wpisz nazwę użytkownika (widoczna w TrueNAS obok klucza w Credentials > API Keys). To powiadomienie zniknie, gdy nazwa użytkownika będzie znana."
+        },
+        "app_stopped": {
+            "title": "Aplikacja TrueNAS nie działa",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Uruchom {app}",
+                        "description": "Uruchom teraz {app}. Watchdog nadal ją monitoruje."
+                    }
+                },
+                "abort": {
+                    "entry_not_loaded": "Integracja TrueNAS nie jest załadowana, więc aplikacja nie została uruchomiona. Przeładuj integrację i spróbuj ponownie.",
+                    "start_refused": "TrueNAS nie przyjął polecenia uruchomienia. Sprawdź aplikację w TrueNAS.",
+                    "not_connected": "TrueNAS jest teraz niepołączony, więc aplikacja nie została uruchomiona. Spróbuj ponownie, gdy połączenie wróci."
+                }
+            }
+        },
+        "app_start_failed": {
+            "title": "Nie udało się uruchomić aplikacji TrueNAS",
+            "description": "Watchdog aplikacji nie mógł utrzymać {app} w działaniu. Kilka razy próbował ją uruchomić i przestał. Spróbuje ponownie dopiero, gdy aplikacja znów zacznie działać sama. Sprawdź aplikację w TrueNAS."
         }
     },
     "exceptions": {
