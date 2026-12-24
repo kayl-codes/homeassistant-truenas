@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import types
 from collections.abc import Callable
 from pathlib import Path
@@ -203,6 +204,7 @@ async def test_scrub_button_unknown_outcome_is_not_marked_running(
     _scrub_job.return_value = job
     button = _make_scrub_button(data=_TASK)
     button.coordinator.api.query.return_value = 123
+    button.coordinator.api.error = ""  # the silent path needs no lookup error
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_not_called()
     # The state check and the re-read after the action both read the pools.
@@ -211,12 +213,80 @@ async def test_scrub_button_unknown_outcome_is_not_marked_running(
         assert "has no readable state" in caplog.text
 
 
+async def test_scrub_button_failed_lookup_of_the_job_raises(
+    _scrub_job: AsyncMock,
+) -> None:
+    """A job that cannot be read because the lookup failed is an error, not silence."""
+    _scrub_job.return_value = None
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    button.coordinator.api.error = "[ENOTCONN] connection lost"
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_result_unknown"
+    assert exc_info.value.translation_placeholders["error"] == (
+        "[ENOTCONN] connection lost"
+    )
+    button.coordinator.set_optimistic_running.assert_not_called()
+    # The state check reads the pools, and the pools are re-read before raising.
+    assert button.coordinator.async_refresh_pools.await_count == 2
+
+
+async def test_scrub_control_button_failed_lookup_of_the_job_raises(
+    _scrub_job: AsyncMock,
+) -> None:
+    """The pause button shares the lookup, so a failed lookup raises there too."""
+    _scrub_job.return_value = None
+    button = _make_scrub_button(data=_TASK, key="scrub_pause", pool=_RUNNING)
+    button.coordinator.api.query.return_value = 123
+    button.coordinator.api.error = "[ENOTCONN] connection lost"
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_result_unknown"
+    button.coordinator.set_optimistic_running.assert_not_called()
+    assert button.coordinator.async_refresh_pools.await_count == 2
+
+
+async def test_scrub_button_result_unknown_survives_a_failed_reread(
+    _scrub_job: AsyncMock,
+) -> None:
+    """The unknown-outcome error is raised even if the re-read after it fails."""
+    _scrub_job.return_value = None
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = 123
+    button.coordinator.api.error = "[ENOTCONN] connection lost"
+    button.coordinator.async_refresh_pools.side_effect = [None, RuntimeError("x")]
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await button.async_press()
+    assert exc_info.value.translation_key == "scrub_result_unknown"
+
+
+@pytest.mark.parametrize("job_id", ["not-a-job", True])
+async def test_scrub_button_job_id_that_is_not_an_int_is_logged(
+    job_id: object, _scrub_job: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A reply without a usable job id still counts as sent, with a WARNING."""
+    button = _make_scrub_button(data=_TASK)
+    button.coordinator.api.query.return_value = job_id
+    caplog.set_level(logging.WARNING)
+    await button.async_press()
+    _scrub_job.assert_not_awaited()
+    assert any(
+        record.levelno == logging.WARNING
+        and record.name == "custom_components.truenas_ce.button"
+        and "returned no job id" in record.getMessage()
+        for record in caplog.records
+    )
+    button.coordinator.set_optimistic_running.assert_called_once_with("scrub", 5)
+
+
 async def test_scrub_control_button_unknown_outcome_neither_raises_nor_runs(
     _scrub_job: AsyncMock,
 ) -> None:
     _scrub_job.return_value = None
     button = _make_scrub_button(data=_TASK, key="scrub_pause", pool=_RUNNING)
     button.coordinator.api.query.return_value = 123
+    button.coordinator.api.error = ""  # the silent path needs no lookup error
     await button.async_press()
     button.coordinator.set_optimistic_running.assert_not_called()
     assert button.coordinator.async_refresh_pools.await_count == 2

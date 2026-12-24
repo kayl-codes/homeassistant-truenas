@@ -202,6 +202,9 @@
         "scrub_failed": {
             "message": "Scrub TrueNAS puli {pool} na {host} nie powiódł się: {error}"
         },
+        "scrub_result_unknown": {
+            "message": "TrueNAS przyjął scrub puli {pool} na {host}, ale nie udało się odczytać jego wyniku ({error}). Sprawdź stan scrubu puli, zanim naciśniesz ponownie."
+        },
         "scrub_pause_not_possible": {
             "message": "Nie można wstrzymać scrubu puli {pool}: żaden scrub nie jest uruchomiony."
         },

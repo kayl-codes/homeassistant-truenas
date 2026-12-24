@@ -238,18 +238,30 @@ class TrueNASPoolScrubButton(TrueNASButton):
         TrueNAS returns a job id once it accepted the call, so a failure (for
         example a start while a scrub already runs) only shows in the job. A job
         that is still active after ``SCRUB_JOB_TIMEOUT`` s counts as accepted.
-        A job that is no longer reported or cannot be read has an unknown
-        outcome. A job that failed re-reads the pools, so the entities show
-        what TrueNAS did, and then raises.
+        A job that is no longer reported has an unknown outcome (False). A
+        lookup that failed raises, as a failed job does. A failed job re-reads
+        the pools, so the entities show what TrueNAS did, and then raises.
         """
         if not isinstance(job_id, int) or isinstance(job_id, bool):
-            # Not a job id at all: nothing to follow, so the action counts as sent.
+            # Nothing to follow, so the action counts as sent (as before).
+            _LOGGER.warning(
+                "TrueNAS scrub action on pool %r returned no job id: %r",
+                pool_name,
+                job_id,
+            )
             return True
         job = await async_wait_for_app_job(
             self.coordinator.api, job_id, SCRUB_JOB_TIMEOUT, label="scrub job"
         )
         if job is None:
             # async_wait_for_app_job has already logged why it could not read it.
+            # Only a failed lookup is an error; a job TrueNAS no longer reports
+            # leaves the outcome open, as before. TrueNAS accepted the action, so
+            # the pools are re-read to show what it did, then the error says the
+            # result is unknown rather than that the scrub failed.
+            if error := self.coordinator.api.error:
+                await self._refresh_pools()
+                raise self._scrub_result_unknown(pool_name, str(error))
             return False
         state = job.get("state")
         if not isinstance(state, str):
@@ -313,6 +325,18 @@ class TrueNASPoolScrubButton(TrueNASButton):
         return HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="scrub_failed",
+            translation_placeholders={
+                "pool": pool_name,
+                "host": self.coordinator.host,
+                "error": error,
+            },
+        )
+
+    def _scrub_result_unknown(self, pool_name: str, error: str) -> HomeAssistantError:
+        """Build the error for a scrub TrueNAS accepted but whose result is unknown."""
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="scrub_result_unknown",
             translation_placeholders={
                 "pool": pool_name,
                 "host": self.coordinator.host,
